@@ -207,7 +207,7 @@ journalctl -b -u thornbots | grep '\[boot\]'
 
 `thornbots-start.sh`, `docker run`, `container up`, `CUDA ready` and
 `launches started` mark the stages. The first start without
-`yolo11s_fp16.plan` builds the TensorRT engine from the ONNX, which takes
+`yolo26s_26_midseason_fp16.plan` builds the TensorRT engine from the ONNX, which takes
 minutes; later starts load the saved engine.
 
 The first start after boot skips the RealSense USB reset (about 5 s,
