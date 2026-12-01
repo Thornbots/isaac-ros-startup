@@ -79,6 +79,8 @@ auto_pid=$!
 # shellcheck disable=SC2086
 setsid env --default-signal=INT ros2 launch realsense_yolov8_nitros_bridge isaac_ros_yolov8_realsense.launch.py \
     "${model_args[@]}" \
+    decoder:="${YOLO_DECODER:-yolo26}" \
+    num_keypoints:="${NUM_KEYPOINTS:-4}" \
     num_classes:="${NUM_CLASSES:-8}" \
     confidence_threshold:="${CONFIDENCE_THRESHOLD:-0.25}" \
     nms_threshold:="${NMS_THRESHOLD:-0.45}" \
