@@ -217,6 +217,7 @@ done
         -e ENGINE_PATH="/workspaces/isaac_ros-dev/${ENGINE_REL_PATH}" \
         -e ONNX_PATH="/workspaces/isaac_ros-dev/${ONNX_REL_PATH}" \
         -e CONFIDENCE_THRESHOLD -e NMS_THRESHOLD -e NUM_CLASSES \
+        -e YOLO_DECODER -e NUM_KEYPOINTS -e NETWORK_IMAGE_SIZE \
         -e CENTER_WEIGHT -e PRIORITY_CLASS_BONUS -e PRIORITY_CLASS_IDS \
         -e LIDAR_SERIAL_DEVICE \
         -e LOCALIZATION_MODE -e ENABLE_SNAPSHOT \

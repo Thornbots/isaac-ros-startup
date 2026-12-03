@@ -81,6 +81,8 @@ setsid env --default-signal=INT ros2 launch realsense_yolov8_nitros_bridge isaac
     "${model_args[@]}" \
     decoder:="${YOLO_DECODER:-yolo26}" \
     num_keypoints:="${NUM_KEYPOINTS:-4}" \
+    network_image_width:="${NETWORK_IMAGE_SIZE:-640}" \
+    network_image_height:="${NETWORK_IMAGE_SIZE:-640}" \
     num_classes:="${NUM_CLASSES:-8}" \
     confidence_threshold:="${CONFIDENCE_THRESHOLD:-0.25}" \
     nms_threshold:="${NMS_THRESHOLD:-0.45}" \
