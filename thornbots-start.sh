@@ -116,10 +116,11 @@ THORNBOTS_IMAGE=$image_id
 # ── Model: the engine, or the ONNX TensorRT builds it from on first start
 ENGINE_HOST="${ISAAC_ROS_WS_HOST}/${ENGINE_REL_PATH}"
 ONNX_HOST="${ISAAC_ROS_WS_HOST}/${ONNX_REL_PATH}"
-if [[ ! -f "$ENGINE_HOST" && ! -f "$ONNX_HOST" ]]; then
-    echo "ERROR: neither $ENGINE_HOST nor $ONNX_HOST exists" >&2; exit 1
+# (engine-plan.sh, in the container, decides whether an existing one is reused).
+if [[ ! -s "$ENGINE_HOST" && ! -s "$ONNX_HOST" ]]; then
+    echo "ERROR: $ENGINE_HOST and $ONNX_HOST are both missing or empty" >&2; exit 1
 fi
-[[ -f "$ENGINE_HOST" ]] || echo "No engine yet: TensorRT builds it from the ONNX (minutes)."
+[[ -s "$ENGINE_HOST" ]] || echo "No engine yet: TensorRT builds it from the ONNX (minutes)."
 
 # ── Log: named by a run counter, never the date: the wall clock can be
 # wrong until NTP syncs (README.md, "Logs survive a bad clock").

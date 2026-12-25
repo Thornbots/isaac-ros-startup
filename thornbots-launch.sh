@@ -2,7 +2,8 @@
 # thornbots-launch.sh: runs inside the container as admin (thornbots-start.sh
 # mounts it at /opt/thornbots-startup). Waits for CUDA, sources ROS, then runs
 # thornbots_pkg's auto.launch.py and the YOLO launch side by side. If either
-# exits, the other is stopped and the container exits, so systemd restarts it.
+# exits, or the TensorRT node fails to load, both are stopped and the container
+# exits, so systemd restarts it.
 # The YOLO launch's serial bridge is off: auto.launch.py owns /dev/ttyTHS1.
 set -uo pipefail
 
@@ -58,8 +59,10 @@ fi
 set -u
 echo "[thornbots] thornbots_pkg from $(ros2 pkg prefix thornbots_pkg)"
 
-model_args=(engine_file_path:="$ENGINE_PATH")
-[[ -f "$ENGINE_PATH" ]] || model_args+=(model_file_path:="$ONNX_PATH")
+source /opt/thornbots-startup/engine-plan.sh
+engine_select || exit 1
+model_args=(engine_file_path:="$ENGINE_FILE")
+[[ "$ENGINE_STATE" != build ]] || model_args+=(model_file_path:="$ONNX_PATH")
 
 # Background jobs of this non-interactive shell start with SIGINT ignored,
 # and ros2 launch keeps it that way, so stop()'s SIGINT would never land.
@@ -92,6 +95,8 @@ setsid env --default-signal=INT ros2 launch realsense_yolov8_nitros_bridge isaac
     snapshot_output_dir:=/data/realsense-captures \
     ${YOLO_LAUNCH_ARGS:-} &
 yolo_pid=$!
+engine_watch &
+engine_pid=$!
 boot "launches started (auto $auto_pid, yolo $yolo_pid)"
 
 # Every colour frame as JPEG on /color/image_raw/compressed, for the bag.
@@ -158,6 +163,7 @@ fi
 STOP_TIMEOUT_S="${STOP_TIMEOUT_S:-8}"
 stop() {
     local pids=() p i
+    kill "$engine_pid" 2>/dev/null
     for p in "$auto_pid" "$yolo_pid" "$bag_pid" "$video_pid" "$foxglove_pid"; do
         [[ -n "$p" ]] && pids+=("$p")
     done
@@ -178,8 +184,18 @@ stop() {
     wait
 }
 trap 'trap "" TERM INT; stop; exit 0' TERM INT
-wait -n "$auto_pid" "$yolo_pid"
+wait -n -p ended "$auto_pid" "$yolo_pid" "$engine_pid"
 rc=$?
-echo "[thornbots] a launch exited ($rc); stopping the other"
+if [[ "$ended" == "$engine_pid" && "$rc" == 0 ]]; then
+    wait -n -p ended "$auto_pid" "$yolo_pid"
+    rc=$?
+fi
+if [[ "$ended" == "$engine_pid" ]]; then
+    echo "[thornbots] the TensorRT node failed to load; stopping the launches" >&2
+    engine_reject
+else
+    echo "[thornbots] a launch exited ($rc); stopping the other"
+    if [[ "$ended" == "$yolo_pid" ]] && engine_crashed; then engine_reject; fi
+fi
 stop
 exit $(( rc == 0 ? 1 : rc ))
