@@ -189,6 +189,8 @@ Existing `launch.env` files are preserved by installation: set
 `USE_WS_OVERLAY=true` after the first successful overlay build. For recovery,
 `USE_WS_OVERLAY=false` explicitly runs the tested image snapshot at
 `/workspaces/ros2_ws`; an explicit `THORNBOTS_IMAGE` overrides the saved pin.
+`true`/`false` work in any case, as do `1`/`0`; any other value stops the start
+with an error instead of picking an application.
 
 The service boots with `LOCALIZATION_MODE=amcl`; `AUTO_LAUNCH_ARGS` adds
 space-separated `name:=value` arguments to `auto.launch.py`. Set independent
@@ -236,7 +238,8 @@ saw the device (2026-10-30). Switching every hub port off for 5 s through
 sysfs (`.../<hub>-portN/disable`, the hub has per-port power switching)
 brought it back. `CAMERA_POWER_HUBS` names the hubs; a USB3 port loses power
 only with its USB2 companion, and the kernel doesn't pair these hubs' ports,
-so list both halves. It runs only when no RealSense is present, before the
+so list both halves. A camera counts as present by its RealSense product name
+or ID, not Intel's vendor ID alone. It runs only when none is present, before the
 container starts. Other devices on those hubs drop for about 5 s.
 
 **Why /host-dev.** `--privileged` gives the container a copy of `/dev` at
@@ -282,8 +285,9 @@ between runs, never under one. A run started air-gapped keeps the
 restored time, off by however long the robot was off. The script saves
 the time every 60 s as timesyncd would (`touch` on its clock file), so
 the next boot restores it. A watcher compares wall time to
-`/proc/uptime` every second; on a step over 1 s anyway it stops the
-container and exits 75, so systemd restarts the stack. Run by hand, the
+`/proc/uptime` every second from just before `docker run`; on a step over
+1 s anyway it stops the container, retrying until that works, and the script
+exits 75, so systemd restarts the stack. Run by hand, the
 script leaves timesyncd stopped: `sudo systemctl start systemd-timesyncd`.
 
 **Per-run bag.** `thornbots-launch.sh` records one MCAP bag per run:

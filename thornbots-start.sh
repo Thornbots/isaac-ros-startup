@@ -43,9 +43,9 @@ fi
 if [[ -z "${ISAAC_ROS_WS_HOST:-}" ]]; then
     while IFS= read -r cfg; do
         ws=$(grep -E '^\s*(export\s+)?ISAAC_ROS_WS=' "$cfg" 2>/dev/null | head -1 |
-             sed "s|.*ISAAC_ROS_WS=[\"']*||; s|[\"' \t].*||; s|\${ISAAC_ROS_WS:-||; s|}\$||")
+             sed "s|.*ISAAC_ROS_WS=[\"']*||; s|[\"' \t].*||; s|\${ISAAC_ROS_WS:-||; s|}\$||" || true)  # no match: next file
         [[ -z "$ws" ]] && continue
-        home=$(getent passwd "$(stat -c %U "$cfg")" | cut -d: -f6)
+        home=$(getent passwd "$(stat -c %U "$cfg")" | cut -d: -f6 || true)
         ws="${ws/\$\{HOME\}/$home}"; ws="${ws/\$HOME/$home}"; ws="${ws/\~/$home}"
         [[ -d "$ws" ]] && { ISAAC_ROS_WS_HOST="$ws"; break; }
     done < <(find /home -maxdepth 2 \( -name .bashrc -o -name .profile \) 2>/dev/null | sort)
@@ -83,12 +83,19 @@ if [[ -f /etc/thornbots/match-wifi-off.enabled ]]; then
     export AUTO_LAUNCH_ARGS="${AUTO_LAUNCH_ARGS:-} match_wifi_off:=true"
 fi
 
+# ── Overlay switch: a typo must not silently run the baked application.
+case "${USE_WS_OVERLAY:-true}" in
+    [Tt][Rr][Uu][Ee]|1) USE_WS_OVERLAY=true ;;
+    [Ff][Aa][Ll][Ss][Ee]|0) USE_WS_OVERLAY=false ;;
+    *) echo "ERROR: USE_WS_OVERLAY='$USE_WS_OVERLAY' in $ENV_FILE must be true or false" >&2; exit 1 ;;
+esac
+
 # ── Image: the explicit pin, or the last successfully prepared registry image.
 if [[ -z "${THORNBOTS_IMAGE:-}" && -f "$ISAAC_ROS_WS_HOST/.robot-image" ]]; then
     THORNBOTS_IMAGE=$(cat "$ISAAC_ROS_WS_HOST/.robot-image")
 fi
 # Baked-image mode remains an explicit recovery path for existing installations.
-if [[ -z "${THORNBOTS_IMAGE:-}" && "${USE_WS_OVERLAY:-true}" == false ]]; then
+if [[ -z "${THORNBOTS_IMAGE:-}" && "$USE_WS_OVERLAY" == false ]]; then
     THORNBOTS_IMAGE=$(docker images --format '{{.Repository}}:{{.Tag}}' nvcr.io/nvidia/isaac/ros |
                       grep -m1 -E ':isaac_ros-realsense-thornbots_[0-9a-f]+-arm64-jetpack$' || true)
 fi
@@ -96,7 +103,7 @@ fi
     echo "ERROR: prepared image missing; run src/isaac_ros_common/scripts/pull_robot_image.sh" >&2
     exit 1; }
 image_id=$(docker image inspect --format '{{.Id}}' "$THORNBOTS_IMAGE")
-if [[ "${USE_WS_OVERLAY:-true}" == true ]]; then
+if [[ "$USE_WS_OVERLAY" == true ]]; then
     [[ -f "$ISAAC_ROS_WS_HOST/install/local_setup.bash" &&
        -f "$ISAAC_ROS_WS_HOST/.robot-overlay-image" &&
        "$(cat "$ISAAC_ROS_WS_HOST/.robot-overlay-image")" == "$image_id" ]] || {
@@ -117,7 +124,19 @@ fi
 # ── Log: named by a run counter, never the date: the wall clock can be
 # wrong until NTP syncs (README.md, "Logs survive a bad clock").
 LOG_DIR="${LOG_DIR:-/var/log/thornbots}"
-mkdir -p "$LOG_DIR" "$SNAPSHOT_OUTPUT_HOST" /var/lib/thornbots
+mkdir -p "$LOG_DIR" /var/lib/thornbots
+# Snapshots are written in the container as the WS owner. An existing directory
+# keeps its owner; ownership problems warn, since the robot runs without them.
+if [[ ! -d "$SNAPSHOT_OUTPUT_HOST" ]]; then
+    mkdir -p "$SNAPSHOT_OUTPUT_HOST"
+    chown "$HOST_USER_UID:$HOST_USER_GID" "$SNAPSHOT_OUTPUT_HOST" ||
+        echo "WARNING: could not give $SNAPSHOT_OUTPUT_HOST to uid $HOST_USER_UID" >&2
+fi
+if [[ "${ENABLE_SNAPSHOT:-}" == [Tt]rue ]] && command -v setpriv >/dev/null &&
+   ! setpriv --reuid "$HOST_USER_UID" --regid "$HOST_USER_GID" --clear-groups \
+       test -w "$SNAPSHOT_OUTPUT_HOST" -a -x "$SNAPSHOT_OUTPUT_HOST"; then
+    echo "WARNING: uid $HOST_USER_UID can't write snapshots to $SNAPSHOT_OUTPUT_HOST; run: sudo chown $HOST_USER_UID:$HOST_USER_GID $SNAPSHOT_OUTPUT_HOST" >&2
+fi
 RUN=$(( $(cat /var/lib/thornbots/run-count 2>/dev/null || echo 0) + 1 ))
 echo "$RUN" > /var/lib/thornbots/run-count
 RUN_NAME="thornbots-run$(printf %05d "$RUN")"
@@ -175,29 +194,9 @@ done
     nvidia-ctk cdi generate --output=/var/run/cdi/nvidia.yaml >/dev/null 2>&1 ||
         echo "WARNING: nvidia-ctk cdi generate failed"
     boot "CDI spec generated"
-    # A wall-clock step breaks every node's stamps: the camera container
-    # aborts on negative times, amcl drops out. With timesyncd stopped none
-    # should come; on one, stop the stack and the exit code below restarts it.
-    # Also saves the time every 60 s, as timesyncd would, for the next boot.
-    step_flag=/run/thornbots-clock-step
-    rm -f "$step_flag"
-    offset() { awk -v w="$(date +%s.%N)" '{ printf "%.1f", w - $1 }' /proc/uptime; }
-    (
-        base=$(offset); n=0
-        while sleep 1; do
-            (( ++n % 60 )) || touch -c /var/lib/systemd/timesync/clock
-            step=$(awk -v a="$(offset)" -v b="$base" 'BEGIN { d = a - b; if (d > 1 || d < -1) printf "%+.1f", d }')
-            [[ -z "$step" ]] && continue
-            echo "[clock] wall clock stepped ${step} s; restarting the stack"
-            touch "$step_flag"
-            docker stop --time 15 thornbots-runtime >/dev/null
-            exit
-        done
-    ) &
-    watch_pid=$!
     # Some cameras never enumerate after power-up until their hub port loses
     # power (hero's D435i, 2026-10-30). Opt-in per robot: CAMERA_POWER_HUBS.
-    if [[ -n "${CAMERA_POWER_HUBS:-}" ]] && ! grep -qx 8086 /sys/bus/usb/devices/*/idVendor 2>/dev/null; then
+    if [[ -n "${CAMERA_POWER_HUBS:-}" ]] && ! "$LIB_DIR/camera-power-cycle.sh" --check; then
         if "$LIB_DIR/camera-power-cycle.sh" $CAMERA_POWER_HUBS; then
             boot "camera enumerated after power-cycling hubs ${CAMERA_POWER_HUBS}"
         else
@@ -208,6 +207,29 @@ done
     # need it; a restart in the same boot may follow a wedged camera.
     CAMERA_INITIAL_RESET=True
     [[ -e /run/thornbots-started ]] || { CAMERA_INITIAL_RESET=False; touch /run/thornbots-started; }
+    # A wall-clock step breaks every node's stamps: the camera container
+    # aborts on negative times, amcl drops out. With timesyncd stopped none
+    # should come; on one, stop the stack and the exit code below restarts it.
+    # Started right before docker run: an earlier step reaches no node. If the
+    # container isn't registered yet, docker stop fails and is tried again.
+    # Also saves the time every 60 s, as timesyncd would, for the next boot.
+    step_flag=/run/thornbots-clock-step
+    rm -f "$step_flag"
+    offset() { awk -v w="$(date +%s.%N)" '{ printf "%.1f", w - $1 }' /proc/uptime; }
+    base=$(offset)
+    (
+        n=0
+        while sleep 1; do
+            (( ++n % 60 )) || touch -c /var/lib/systemd/timesync/clock
+            now=$(offset) || continue
+            step=$(awk -v a="$now" -v b="$base" 'BEGIN { d = a - b; if (d > 1 || d < -1) printf "%+.1f", d }')
+            [[ -z "$step" ]] && continue
+            echo "[clock] wall clock stepped ${step} s; restarting the stack"
+            touch "$step_flag"
+            if docker stop --time 15 thornbots-runtime >/dev/null; then base=$now; fi
+        done
+    ) &
+    watch_pid=$!
     boot "docker run (camera reset ${CAMERA_INITIAL_RESET})"
     set +e
     docker run --rm \
@@ -222,7 +244,7 @@ done
         -e HOST_USER_GID="${HOST_USER_GID}" \
         -e ISAAC_ROS_WS=/workspaces/isaac_ros-dev \
         -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID}" \
-        -e USE_WS_OVERLAY="${USE_WS_OVERLAY:-true}" \
+        -e USE_WS_OVERLAY="$USE_WS_OVERLAY" \
         -e ENGINE_PATH="/workspaces/isaac_ros-dev/${ENGINE_REL_PATH}" \
         -e ONNX_PATH="/workspaces/isaac_ros-dev/${ONNX_REL_PATH}" \
         -e CONFIDENCE_THRESHOLD -e NMS_THRESHOLD -e NUM_CLASSES \

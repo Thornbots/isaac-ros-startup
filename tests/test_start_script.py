@@ -1,0 +1,186 @@
+"""Run blocks of thornbots-start.sh with fake clocks, docker, homes and USB helpers."""
+import os
+from pathlib import Path
+import pwd
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SOURCE = Path(sys.argv.pop(1)).resolve()
+SCRIPT = (SOURCE / 'thornbots-start.sh').read_text()
+
+
+def between(start, end):
+    first = SCRIPT.index(start)
+    return SCRIPT[first:SCRIPT.index(end, first)]
+
+
+class StartScript(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / 'bin').mkdir()
+
+    def fake(self, name, body):
+        path = self.root / 'bin' / name
+        path.write_text('#!/bin/bash\n' + body)
+        path.chmod(0o755)
+
+    def bash(self, block, **env):
+        path = f'{self.root}/bin:' + os.environ['PATH']
+        return subprocess.run(
+            ['bash', '-euo', 'pipefail', '-c', 'boot() { echo "[boot] $*"; }\n' + block],
+            env={'PATH': path, 'T': str(self.root), 'ENV_FILE': 'launch.env', **env},
+            capture_output=True, text=True, timeout=30, check=False)
+
+    # Workspace search (#35)
+    def search(self, files):
+        for name, text in files.items():
+            path = self.root / 'home' / name
+            path.parent.mkdir(parents=True)
+            path.write_text(text)
+        block = between('# ── Workspace', '# ── ROS domain').replace('/home', f'{self.root}/home')
+        return self.bash(block + '\necho "found=$ISAAC_ROS_WS_HOST"')
+
+    def test_search_passes_dotfiles_without_an_assignment(self):
+        workspace = self.root / 'ws'
+        workspace.mkdir()
+        result = self.search({'a/.bashrc': '', 'b/.bashrc': f'export ISAAC_ROS_WS="{workspace}"\n'})
+        self.assertIn(f'found={workspace}\n', result.stdout, result.stderr)
+
+    def test_search_without_any_match_says_so(self):
+        result = self.search({'a/.bashrc': '', 'b/.profile': 'export OTHER=1\n'})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('no workspace found', result.stderr)
+
+    # Overlay switch (#38)
+    def overlay(self, value, marker=None):
+        self.fake('docker', 'echo sha256:image\n')
+        workspace = self.root / 'ws'
+        (workspace / 'install').mkdir(parents=True, exist_ok=True)
+        (workspace / 'install/local_setup.bash').touch()
+        (workspace / '.robot-overlay-image').unlink(missing_ok=True)
+        if marker:
+            (workspace / '.robot-overlay-image').write_text(marker)
+        env = {} if value is None else {'USE_WS_OVERLAY': value}
+        start = '# ── Overlay switch' if '# ── Overlay switch' in SCRIPT else '# ── Image'
+        return self.bash(between(start, '# ── Model') + '\necho "overlay=${USE_WS_OVERLAY:-true}"',
+                         ISAAC_ROS_WS_HOST=str(workspace), THORNBOTS_IMAGE='pinned', **env)
+
+    def test_overlay_values(self):
+        for value in (None, '', 'true', 'True', 'TRUE', '1'):
+            with self.subTest(value=value):
+                self.assertIn('overlay=true\n', self.overlay(value, 'sha256:image').stdout)
+                for marker in (None, 'sha256:other'):
+                    result = self.overlay(value, marker)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn('overlay missing or built against', result.stderr)
+        for value in ('false', 'False', '0'):
+            with self.subTest(value=value):
+                self.assertIn('overlay=false\n', self.overlay(value).stdout)
+        for value in ('treu', 'yes', ' '):
+            with self.subTest(value=value):
+                result = self.overlay(value, 'sha256:image')
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('USE_WS_OVERLAY', result.stderr)
+
+    # Snapshot directory (#36)
+    def snapshots(self, path, owner):
+        block = between('mkdir -p "$LOG_DIR"', 'RUN=$((').replace(
+            '/var/lib/thornbots', f'{self.root}/lib')
+        return self.bash(block, LOG_DIR=f'{self.root}/log', SNAPSHOT_OUTPUT_HOST=str(path),
+                         HOST_USER_UID=str(owner.pw_uid), HOST_USER_GID=str(owner.pw_gid),
+                         ENABLE_SNAPSHOT='True')
+
+    @unittest.skipUnless(os.geteuid() == 0, 'needs root to hand out ownership')
+    def test_snapshot_directory_belongs_to_the_runtime_user(self):
+        self.root.chmod(0o755)
+        owner = pwd.getpwnam('nobody')
+        fresh = self.root / 'data/captures'
+        result = self.snapshots(fresh, owner)
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        self.assertEqual((fresh.stat().st_uid, fresh.stat().st_gid), (owner.pw_uid, owner.pw_gid))
+        subprocess.run(['setpriv', '--reuid', str(owner.pw_uid), '--regid', str(owner.pw_gid),
+                        '--clear-groups', 'touch', str(fresh / 'image.png')], check=True)
+
+        # An existing directory keeps its owner; startup warns and carries on.
+        existing = self.root / 'existing'
+        existing.mkdir(mode=0o755)
+        result = self.snapshots(existing, owner)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(existing.stat().st_uid, 0)
+        self.assertIn("can't write snapshots", result.stderr)
+
+    def test_failed_chown_does_not_stop_the_start(self):
+        self.fake('chown', 'exit 1\n')
+        result = self.snapshots(self.root / 'fresh', pwd.getpwuid(os.geteuid()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('WARNING: could not give', result.stderr)
+
+    # Camera recovery (#33) and the clock watcher (#37)
+    def launch(self, camera=1, **env):
+        """Run from the CDI spec to the end; $T/step is the fake clock's offset."""
+        self.fake('date', 'echo "$(( $(/usr/bin/date +%s) + $(cat "$T/step") )).0"\n')
+        # docker run: register after REGISTER_S, run RUN_S (steps the clock when
+        # STEP_IN_RUN is set) and exit 0, or 143 once stopped.
+        self.fake('docker', '''
+if [[ "$1" == stop ]]; then
+    echo stop >> "$T/calls"
+    [[ -e "$T/registered" ]] || exit 1
+    touch "$T/stopped"; exit 0
+fi
+[[ -n "${STEP_AT_LAUNCH:-}" ]] && echo 100 > "$T/step"
+sleep "${REGISTER_S:-0}"; touch "$T/registered"
+[[ -n "${STEP_IN_RUN:-}" ]] && echo 500 > "$T/step"
+for (( i = 0; i < ${RUN_S:-3} * 10; i++ )); do
+    [[ -e "$T/stopped" ]] && exit 143
+    sleep 0.1
+done
+exit 0
+''')
+        helper = self.root / 'camera-power-cycle.sh'
+        helper.write_text(f'''#!/bin/bash
+if [[ "$1" == --check ]]; then exit {camera}; fi
+echo cycle >> "$T/calls"
+[[ -n "${{STEP_IN_RECOVERY:-}}" ]] && {{ sleep 1; echo 50 > "$T/step"; sleep 2.5; }}
+exit 0
+''')
+        helper.chmod(0o755)
+        (self.root / 'step').write_text('0')
+        (self.root / 'calls').write_text('')
+        for name in ('registered', 'stopped'):
+            (self.root / name).unlink(missing_ok=True)
+        start = SCRIPT.index('boot "CDI spec generated"')
+        block = SCRIPT[start:SCRIPT.index('} 2>&1 |', start)].replace('/run/', f'{self.root}/')
+        names = ('HOST_USER_UID', 'HOST_USER_GID', 'ROS_DOMAIN_ID', 'USE_WS_OVERLAY',
+                 'ENGINE_REL_PATH', 'ONNX_REL_PATH', 'RUN_NAME', 'ISAAC_ROS_WS_HOST', 'LOG_DIR',
+                 'SNAPSHOT_OUTPUT_HOST', 'THORNBOTS_IMAGE')
+        result = self.bash('mmm_mount=(); wifi_mount=()\n' + block, LIB_DIR=str(self.root),
+                           CAMERA_POWER_HUBS='2-1', **dict.fromkeys(names, 'x'), **env)
+        return result, (self.root / 'calls').read_text().split()
+
+    def test_recovery_runs_only_without_a_camera(self):
+        self.assertEqual(self.launch(camera=0, RUN_S='0')[1], [])
+        self.assertEqual(self.launch(camera=1, RUN_S='0')[1], ['cycle'])
+
+    def test_step_before_the_container_neither_restarts_nor_disarms(self):
+        result, calls = self.launch(STEP_IN_RECOVERY='1')
+        self.assertEqual((result.returncode, calls), (0, ['cycle']), result.stdout)
+        result, calls = self.launch(STEP_IN_RECOVERY='1', STEP_IN_RUN='1', RUN_S='8')
+        self.assertEqual((result.returncode, calls), (75, ['cycle', 'stop']), result.stdout)
+
+    def test_step_while_the_container_registers_is_retried(self):
+        result, calls = self.launch(STEP_AT_LAUNCH='1', REGISTER_S='2.5', RUN_S='8')
+        self.assertEqual(result.returncode, 75, result.stdout)
+        self.assertGreaterEqual(calls.count('stop'), 2)
+        self.assertTrue((self.root / 'stopped').exists())
+
+    def test_no_step_keeps_the_exit_code(self):
+        result, calls = self.launch()
+        self.assertEqual((result.returncode, calls), (0, ['cycle']), result.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()
