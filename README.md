@@ -322,7 +322,9 @@ no `metadata.yaml`; `ros2 bag reindex <dir>/bag -s mcap` rebuilds it (Foxglove
 opens the `.mcap` files without it). The recorder is stopped with SIGINT
 (`env --default-signal=INT` undoes the ignore a background job of a
 non-interactive shell starts with). It isn't watched: if it dies, the stack keeps running.
-`ENABLE_BAG=false` turns it off.
+`ENABLE_BAG=false` turns it off. `ENABLE_BAG`, `ENABLE_VIDEO` and
+`ENABLE_SNAPSHOT` take the spellings of `USE_WS_OVERLAY`, but a typo only warns:
+the bag and video stay on, snapshots off.
 
 **Pruning.** At each start, `thornbots-start.sh` deletes the oldest runs
 (text log and directory) while the log disk has under `LOG_MIN_FREE_GB`

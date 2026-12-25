@@ -99,10 +99,23 @@ engine_watch &
 engine_pid=$!
 boot "launches started (auto $auto_pid, yolo $yolo_pid)"
 
+# ENABLE_BAG and ENABLE_VIDEO take USE_WS_OVERLAY's spellings. A typo warns and
+# records: a run without its bag cannot be repeated, and must not stop the robot.
+recorder_on() {
+    case "${!1:-true}" in
+        [Tt][Rr][Uu][Ee]|1) return 0 ;;
+        [Ff][Aa][Ll][Ss][Ee]|0) return 1 ;;
+        *) echo "[thornbots] WARNING: $1='${!1}' must be true or false; using true" >&2 ;;
+    esac
+}
+enable_bag=false enable_video=false
+if recorder_on ENABLE_BAG; then enable_bag=true; fi
+if recorder_on ENABLE_VIDEO; then enable_video=true; fi
+
 # Every colour frame as JPEG on /color/image_raw/compressed, for the bag.
 # The RealSense node publishes raw only (55 MB/s at 640x480x60).
 video_pid=
-if [[ "${ENABLE_BAG:-true}" == true && "${ENABLE_VIDEO:-true}" == true ]]; then
+if [[ "$enable_bag" == true && "$enable_video" == true ]]; then
     setsid env --default-signal=INT ros2 run image_transport republish --ros-args \
         -r __node:=video_republisher \
         -p in_transport:=raw -p out_transport:=compressed \
@@ -147,7 +160,7 @@ bag_topics=(
 )
 [[ -n "$video_pid" ]] && bag_topics+=(/color/image_raw/compressed /color/camera_info)
 bag_pid=
-if [[ "${ENABLE_BAG:-true}" == true ]]; then
+if [[ "$enable_bag" == true ]]; then
     setsid env --default-signal=INT ros2 bag record -s mcap \
         --storage-config-file /opt/thornbots-startup/mcap-storage.yaml \
         --max-bag-duration 60 --max-cache-size 0 \

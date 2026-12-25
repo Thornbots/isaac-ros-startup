@@ -133,7 +133,15 @@ if [[ ! -d "$SNAPSHOT_OUTPUT_HOST" ]]; then
     chown "$HOST_USER_UID:$HOST_USER_GID" "$SNAPSHOT_OUTPUT_HOST" ||
         echo "WARNING: could not give $SNAPSHOT_OUTPUT_HOST to uid $HOST_USER_UID" >&2
 fi
-if [[ "${ENABLE_SNAPSHOT:-}" == [Tt]rue ]] && command -v setpriv >/dev/null &&
+# The YOLO launch refuses other spellings, which would restart the stack in a loop.
+case "${ENABLE_SNAPSHOT:-false}" in
+    [Tt][Rr][Uu][Ee]|1) ENABLE_SNAPSHOT=True ;;
+    [Ff][Aa][Ll][Ss][Ee]|0) ENABLE_SNAPSHOT=False ;;
+    *) echo "WARNING: ENABLE_SNAPSHOT='$ENABLE_SNAPSHOT' in $ENV_FILE must be true or false; using false" >&2
+       ENABLE_SNAPSHOT=False ;;
+esac
+export ENABLE_SNAPSHOT
+if [[ "$ENABLE_SNAPSHOT" == True ]] && command -v setpriv >/dev/null &&
    ! setpriv --reuid "$HOST_USER_UID" --regid "$HOST_USER_GID" --clear-groups \
        test -w "$SNAPSHOT_OUTPUT_HOST" -a -x "$SNAPSHOT_OUTPUT_HOST"; then
     echo "WARNING: uid $HOST_USER_UID can't write snapshots to $SNAPSHOT_OUTPUT_HOST; run: sudo chown $HOST_USER_UID:$HOST_USER_GID $SNAPSHOT_OUTPUT_HOST" >&2
