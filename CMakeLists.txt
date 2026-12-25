@@ -26,6 +26,9 @@ if(BUILD_TESTING)
   add_test(NAME dds_foxglove_env COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dds_foxglove_env.py)
   set_tests_properties(dds_foxglove_env PROPERTIES TIMEOUT 30)
+  add_test(NAME bag_topics COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bag_topics.py ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(bag_topics PROPERTIES TIMEOUT 10)
   add_test(NAME camera_power_cycle COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_camera_power_cycle.py ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(camera_power_cycle PROPERTIES TIMEOUT 30)
