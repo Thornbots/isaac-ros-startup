@@ -210,7 +210,7 @@ journalctl -b -u thornbots | grep '\[boot\]'
 `thornbots-start.sh`, `docker run`, `container up`, `CUDA ready` and
 `launches started` mark the stages. The first start without
 the `ENGINE_REL_PATH` plan builds the TensorRT engine from the ONNX, which takes
-minutes; later starts load the saved engine.
+minutes; later starts load the saved [engine](#design-notes) once it is known to be complete.
 
 The first start after boot skips the RealSense USB reset (about 5 s,
 `camera_initial_reset:=False`); a restart in the same boot does the reset,
@@ -257,6 +257,24 @@ and fails fast with the real error instead.
 restarts the whole stack. Stopping signals every background job's process
 group (SIGINT, then SIGKILL after `STOP_TIMEOUT_S`, default 8 s), so a node
 that ignores SIGINT can't keep the container, and the restart, hanging.
+
+**Engine plan.** TensorRTNode saves a new plan without a rename or fsync, so
+a battery pull can leave a short file that it would then fail to load on every
+boot. So `engine-plan.sh` has it build into `<plan>.building` and, once the
+node has loaded and the file has the size the node logged, syncs it, renames
+it and records its hash in `<plan>.sha256`. At start:
+
+| Plan | Action |
+| --- | --- |
+| Matches its `.sha256` | Loaded |
+| No `.sha256` (from an older install, or copied in) | Loaded; marked if that works, else moved to `<plan>.rejected` and rebuilt on the restart |
+| Empty, or differs from its `.sha256` | Moved to `<plan>.rejected`; rebuilt |
+
+If TensorRT fails to load, the whole stack now stops and restarts instead of
+running without detections. A plan that loaded before gets one more try, then
+is rebuilt. Without the ONNX nothing can be rebuilt, so the service keeps
+restarting with an error naming both files. After copying in a plan by hand,
+delete its `.sha256`.
 
 **Logs survive a bad clock.** The Jetsons boot on the RTC's time, and NTP
 can step it by a minute or more once Wi-Fi is up, after the stack has

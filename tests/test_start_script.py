@@ -55,6 +55,17 @@ class StartScript(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('no workspace found', result.stderr)
 
+    # Model files (#41)
+    def test_empty_engine_needs_an_onnx(self):
+        block = between('# ── Model', '# ── Log')
+        env = {'ISAAC_ROS_WS_HOST': str(self.root), 'ENGINE_REL_PATH': 'plan', 'ONNX_REL_PATH': 'onnx'}
+        (self.root / 'plan').touch()
+        self.assertEqual(self.bash(block, **env).returncode, 1)
+        (self.root / 'onnx').write_text('onnx')
+        result = self.bash(block, **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('No engine yet', result.stdout)
+
     # Overlay switch (#38)
     def overlay(self, value, marker=None):
         self.fake('docker', 'echo sha256:image\n')
