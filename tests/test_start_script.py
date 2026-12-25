@@ -98,12 +98,28 @@ class StartScript(unittest.TestCase):
                 self.assertIn('USE_WS_OVERLAY', result.stderr)
 
     # Snapshot directory (#36)
-    def snapshots(self, path, owner):
+    def snapshots(self, path, owner, flag='True'):
         block = between('mkdir -p "$LOG_DIR"', 'RUN=$((').replace(
             '/var/lib/thornbots', f'{self.root}/lib')
-        return self.bash(block, LOG_DIR=f'{self.root}/log', SNAPSHOT_OUTPUT_HOST=str(path),
+        return self.bash(block + "\nbash -c 'echo snapshot=$ENABLE_SNAPSHOT'",
+                         LOG_DIR=f'{self.root}/log', SNAPSHOT_OUTPUT_HOST=str(path),
                          HOST_USER_UID=str(owner.pw_uid), HOST_USER_GID=str(owner.pw_gid),
-                         ENABLE_SNAPSHOT='True')
+                         ENABLE_SNAPSHOT=flag)
+
+    def test_snapshot_flag_spellings(self):
+        owner = pwd.getpwuid(os.geteuid())
+        # An unwritable directory, reported only when snapshots are on.
+        self.fake('setpriv', 'exit 1\n')
+        for flag, on, typo in (
+                ('true', True, False), ('True', True, False), ('TRUE', True, False),
+                ('1', True, False), ('', False, False), ('false', False, False),
+                ('False', False, False), ('0', False, False), ('yes', False, True)):
+            with self.subTest(flag=flag):
+                result = self.snapshots(self.root / 'captures', owner, flag)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'snapshot={on}\n', result.stdout)
+                self.assertEqual("can't write snapshots" in result.stderr, on, result.stderr)
+                self.assertEqual("ENABLE_SNAPSHOT='yes'" in result.stderr, typo, result.stderr)
 
     @unittest.skipUnless(os.geteuid() == 0, 'needs root to hand out ownership')
     def test_snapshot_directory_belongs_to_the_runtime_user(self):
