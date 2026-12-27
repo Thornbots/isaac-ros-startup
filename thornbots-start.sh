@@ -256,6 +256,7 @@ done
         -e USE_WS_OVERLAY="$USE_WS_OVERLAY" \
         -e ENGINE_PATH="/workspaces/isaac_ros-dev/${ENGINE_REL_PATH}" \
         -e ONNX_PATH="/workspaces/isaac_ros-dev/${ONNX_REL_PATH}" \
+        -e ENGINE_LOAD_TIMEOUT_S -e ENGINE_BUILD_TIMEOUT_S \
         -e CONFIDENCE_THRESHOLD -e NMS_THRESHOLD -e NUM_CLASSES \
         -e YOLO_DECODER -e NUM_KEYPOINTS -e NETWORK_IMAGE_SIZE \
         -e CENTER_WEIGHT -e PRIORITY_CLASS_BONUS -e PRIORITY_CLASS_IDS \
