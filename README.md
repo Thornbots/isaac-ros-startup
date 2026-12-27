@@ -276,6 +276,16 @@ is rebuilt. Without the ONNX nothing can be rebuilt, so the service keeps
 restarting with an error naming both files. After copying in a plan by hand,
 delete its `.sha256`.
 
+A TensorRT that logs neither success nor failure also restarts the stack,
+without touching the plan, once per host boot (recorded in `<plan>.timedout`).
+If it hangs again the stack stays up without detections, since a restart mid-run
+costs navigation. `launch.env` sets the limits, `0` for none:
+
+| Setting | Default | Why |
+| --- | --- | --- |
+| `ENGINE_LOAD_TIMEOUT_S` | 300 | A saved plan loaded about 4 s after the launches started (sentry, 2026-10-01, before the 960×960 model) |
+| `ENGINE_BUILD_TIMEOUT_S` | 0 | No build time has been measured, and a limit shorter than the build would cut it off. A warning repeats every 10 min |
+
 **Logs survive a bad clock.** The Jetsons boot on the RTC's time, and NTP
 can step it by a minute or more once Wi-Fi is up, after the stack has
 started (sentry, 2026-10-01: back once, forward ~80 s the next boot). So

@@ -25,6 +25,7 @@ mkdir -p "$ROS_LOG_DIR/yolo"
 log() { echo "$1" >> "$ROS_LOG_DIR/yolo/launch.log"; }
 fail() { log "[ERROR] [launch_ros.actions.load_composable_nodes]: Failed to load node 'tensor_rt' of type"; exec sleep 60; }
 [[ -n "${BAD_ARGUMENT:-}" ]] && exit 1
+[[ -n "${HANG:-}" ]] && exec sleep 60
 if [[ -n "${CRASH:-}" ]]; then
     log '[ERROR] [component_container_mt-1]: process has died [pid 1, exit code -11'; exit 1
 fi
@@ -48,6 +49,7 @@ class EnginePlan(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / 'bin').mkdir()
         (self.root / 'good').write_bytes(PLAN)
+        (self.root / 'boot_id').write_text('first boot\n')
         self.plan = self.root / 'model.plan'
         self.marker = self.root / 'model.plan.sha256'
         self.building = self.root / 'model.plan.building'
@@ -76,7 +78,8 @@ class EnginePlan(unittest.TestCase):
             env={'PATH': f'{self.root}/bin:' + os.environ['PATH'], 'T': str(self.root),
                  'USE_WS_OVERLAY': 'false', 'ENABLE_BAG': 'false', 'THORNBOTS_FOXGLOVE': 'false',
                  'ENGINE_PATH': str(self.plan), 'ONNX_PATH': str(self.onnx),
-                 'THORNBOTS_RUN_DIR': f'{self.root}/run{self.runs}', **env})
+                 'THORNBOTS_RUN_DIR': f'{self.root}/run{self.runs}',
+                 'ENGINE_BOOT_ID_FILE': f'{self.root}/boot_id', **env})
         deadline = time.monotonic() + 20
         while until and not until() and process.poll() is None and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -169,6 +172,34 @@ class EnginePlan(unittest.TestCase):
         self.assertEqual(self.start(), 1)
         self.assertIn('no ONNX', self.output)
         self.assertTrue(self.plan.exists())
+
+    def hang(self, seconds, **env):
+        """Run against a TensorRT that logs nothing, for up to `seconds`."""
+        until = time.monotonic() + seconds
+        return self.start(lambda: time.monotonic() > until, HANG='1', **env)
+
+    def test_hung_load_restarts_once_a_boot_and_keeps_the_plan(self):
+        self.plan.write_bytes(PLAN)
+        self.marker.write_text(hashlib.sha256(PLAN).hexdigest())
+        self.assertEqual(self.hang(15, ENGINE_LOAD_TIMEOUT_S='2'), 2, self.output)
+        self.assert_complete()
+        # Still hung after the restart: stay up so the rest of the stack keeps running.
+        self.assertEqual(self.hang(5, ENGINE_LOAD_TIMEOUT_S='2'), 0, self.output)
+        self.assertIn('running without detections', self.output)
+        self.assert_complete()
+        self.assertFalse(self.rejected.exists())
+        (self.root / 'boot_id').write_text('second boot\n')
+        self.assertEqual(self.hang(15, ENGINE_LOAD_TIMEOUT_S='2'), 2, self.output)
+
+    def test_hung_load_keeps_an_unverified_plan(self):
+        self.plan.write_bytes(PLAN)
+        self.assertEqual(self.hang(15, ENGINE_LOAD_TIMEOUT_S='2'), 2, self.output)
+        self.assertEqual(self.plan.read_bytes(), PLAN)
+        self.assertFalse(self.rejected.exists())
+
+    def test_build_has_no_limit_unless_configured(self):
+        self.assertEqual(self.hang(5, ENGINE_LOAD_TIMEOUT_S='1'), 0, self.output)
+        self.assertEqual(self.hang(15, ENGINE_BUILD_TIMEOUT_S='2'), 2, self.output)
 
 
 if __name__ == '__main__':

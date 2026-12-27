@@ -39,11 +39,39 @@ engine_select() {
 
 engine_log() { grep -qsF -- "$1" "$ROS_LOG_DIR"/*/launch.log; }
 
+# True once per host boot, so a hang that repeats can't keep restarting the stack.
+engine_may_restart() {
+    local flag="$ENGINE_PATH.timedout" id
+    id=$(cat "${ENGINE_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)
+    [[ -n "$id" && "$(cat "$flag" 2>/dev/null)" != "$id" ]] && echo "$id" > "$flag"
+}
+
 # Blocks until launch_ros reports the TensorRT component. 0: loaded, plan kept.
+# 1: failed. 2: hung past the limit; the plan is not judged.
+# Limits are in seconds, 0 for none. README.md, "Engine plan" explains them.
 engine_watch() {
+    local name=ENGINE_LOAD_TIMEOUT_S fallback=300 limit waited=0
+    [[ "$ENGINE_STATE" != build ]] || { name=ENGINE_BUILD_TIMEOUT_S fallback=0; }
+    limit=${!name:-$fallback}
+    if [[ ! "$limit" =~ ^[0-9]+$ ]]; then
+        echo "[thornbots] WARNING: $name='$limit' is not whole seconds; using $fallback" >&2
+        limit=$fallback
+    fi
+    limit=$((10#$limit))
     until engine_log "Loaded node '/tensor_rt'"; do
         engine_log "Failed to load node 'tensor_rt'" && return 1
         sleep 1
+        # Counted, not read from the clock, which NTP can step.
+        (( ++waited ))
+        if (( limit && waited % limit == 0 )); then
+            if engine_may_restart; then
+                echo "[thornbots] ERROR: TensorRT neither loaded nor failed in ${waited} s; restarting the stack" >&2
+                return 2
+            fi
+            echo "[thornbots] ERROR: TensorRT still not loaded after ${waited} s; running without detections, no further restart this boot" >&2
+        elif (( !limit && waited % 600 == 0 )); then
+            echo "[thornbots] WARNING: TensorRT still not loaded after ${waited} s" >&2
+        fi
     done
     engine_accept || echo "[thornbots] WARNING: engine plan not saved; the next start handles it as unfinished" >&2
     return 0
@@ -74,8 +102,10 @@ engine_accept() {
 }
 
 # After a failed load. A plan that has loaded before gets one more start, in
-# case the GPU was at fault, before it is rebuilt.
+# case the GPU was at fault, before it is rebuilt. $1 is engine_watch's status:
+# a hang (2) says nothing about the plan.
 engine_reject() {
+    [[ "${1:-}" != 2 ]] || return 0
     case "$ENGINE_STATE" in
         verified)
             echo "[thornbots] ERROR: TensorRT could not load $ENGINE_PATH, which loaded before; trying once more" >&2

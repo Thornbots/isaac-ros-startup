@@ -2,7 +2,7 @@
 # thornbots-launch.sh: runs inside the container as admin (thornbots-start.sh
 # mounts it at /opt/thornbots-startup). Waits for CUDA, sources ROS, then runs
 # thornbots_pkg's auto.launch.py and the YOLO launch side by side. If either
-# exits, or the TensorRT node fails to load, both are stopped and the container
+# exits, or the TensorRT node fails or hangs while loading, both are stopped and the container
 # exits, so systemd restarts it.
 # The YOLO launch's serial bridge is off: auto.launch.py owns /dev/ttyTHS1.
 set -uo pipefail
@@ -204,8 +204,8 @@ if [[ "$ended" == "$engine_pid" && "$rc" == 0 ]]; then
     rc=$?
 fi
 if [[ "$ended" == "$engine_pid" ]]; then
-    echo "[thornbots] the TensorRT node failed to load; stopping the launches" >&2
-    engine_reject
+    echo "[thornbots] the TensorRT node did not load; stopping the launches" >&2
+    engine_reject "$rc"
 else
     echo "[thornbots] a launch exited ($rc); stopping the other"
     if [[ "$ended" == "$yolo_pid" ]] && engine_crashed; then engine_reject; fi
