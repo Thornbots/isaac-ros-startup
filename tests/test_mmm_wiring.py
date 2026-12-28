@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix='mmm-wiring-') as tmp:
     gate.write_text('set -eu\n' + block + '\nprintf "%s\\n" "${mmm_mount[@]}" "${wifi_mount[@]}"\n'
                     'bash "$1"\n')
     launch = (source / 'thornbots-launch.sh').read_text()
-    invocation = launch[launch.index('setsid env --default-signal=INT ros2 launch thornbots_pkg'):
+    invocation = launch[launch.index('setsid env --default-signal=INT "${auto_env[@]}" ros2 launch thornbots_pkg'):
                         launch.index('auto_pid=$!')]
     launch_args = root / 'launch-args.sh'
     launch_args.write_text('set -eu\nsetsid() { printf "arg=%s\\n" "$@"; }\n' +

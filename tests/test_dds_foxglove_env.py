@@ -1,10 +1,13 @@
 """thornbots-launch.sh resolves the remote-DDS and Foxglove switches as documented."""
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
 SCRIPT = (Path(__file__).resolve().parents[1] / 'thornbots-launch.sh').read_text()
 DDS = SCRIPT[SCRIPT.index('case "${THORNBOTS_REMOTE_DDS'):SCRIPT.index('boot "remote DDS')]
+# Remote DDS off: the loopback profile replaces the LOCALHOST range once ROS is sourced.
+LOCAL = SCRIPT[SCRIPT.index('if [[ "$THORNBOTS_REMOTE_DDS" == false ]]'):SCRIPT.index('boot "DDS profile')]
 FOXGLOVE = SCRIPT[SCRIPT.index('foxglove="${'):SCRIPT.index('if [[ "${foxglove,,}"')]
 
 
@@ -15,6 +18,11 @@ def run(snippet, *assignments):
          '"${FASTRTPS_DEFAULT_PROFILES_FILE-unset}" "${ROS_AUTOMATIC_DISCOVERY_RANGE-unset}"'],
         capture_output=True, text=True, check=True)
     return out.stdout
+
+
+def stack_env(prefix, *assignments):
+    """DDS environment of every process the launcher starts, for a thornbots_pkg at prefix."""
+    return run(f'{DDS}\nthornbots_pkg_prefix={prefix}\n{LOCAL}', *assignments)
 
 
 class StartupSwitchTest(unittest.TestCase):
@@ -29,6 +37,74 @@ class StartupSwitchTest(unittest.TestCase):
             self.assertEqual(
                 run(DDS, 'ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST', f'THORNBOTS_REMOTE_DDS={value}'),
                 'true|/etc/fastdds/profile.xml|unset')
+
+    def test_remote_dds_off_uses_the_package_loopback_profile_without_the_range(self):
+        with tempfile.TemporaryDirectory() as prefix:
+            profile = Path(prefix, 'share/thornbots_pkg/config/fastdds_local.xml')
+            profile.parent.mkdir(parents=True)
+            profile.write_text('<dds/>')
+            for extra in ((), ('THORNBOTS_REMOTE_DDS=false',), ('THORNBOTS_REMOTE_DDS=bogus',),
+                          ('ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST',),
+                          ('FASTRTPS_DEFAULT_PROFILES_FILE=/etc/fastdds/profile.xml',)):
+                self.assertEqual(stack_env(prefix, *extra), f'false|{profile}|unset', extra)
+
+    def test_remote_dds_off_without_the_profile_keeps_the_localhost_range(self):
+        # An older overlay or image: the robot still starts, with the previous discovery.
+        with tempfile.TemporaryDirectory() as prefix:
+            stale = 'FASTRTPS_DEFAULT_PROFILES_FILE=/etc/fastdds/profile.xml'
+            self.assertEqual(stack_env(prefix, stale), 'false|unset|LOCALHOST')
+            Path(prefix, 'share/thornbots_pkg/config/fastdds_local.xml').mkdir(parents=True)
+            self.assertEqual(stack_env(prefix, stale), 'false|unset|LOCALHOST')
+        self.assertEqual(stack_env(''), 'false|unset|LOCALHOST')
+
+    def test_remote_dds_on_is_unchanged_by_the_package_profile(self):
+        with tempfile.TemporaryDirectory() as prefix:
+            profile = Path(prefix, 'share/thornbots_pkg/config/fastdds_local.xml')
+            profile.parent.mkdir(parents=True)
+            profile.write_text('<dds/>')
+            for value in ('true', '1', 'TRUE', 'True'):
+                self.assertEqual(
+                    stack_env(prefix, 'ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST',
+                              f'THORNBOTS_REMOTE_DDS={value}'),
+                    'true|/etc/fastdds/profile.xml|unset')
+
+    def test_a_profile_is_never_combined_with_the_localhost_range(self):
+        # Every exit of the remote-DDS logic sets at most one of the two.
+        with tempfile.TemporaryDirectory() as prefix:
+            with_file = Path(prefix, 'with')
+            profile = with_file / 'share/thornbots_pkg/config/fastdds_local.xml'
+            profile.parent.mkdir(parents=True)
+            profile.write_text('<dds/>')
+            for pkg in (with_file, Path(prefix, 'without')):
+                for value in ('', 'false', 'true', '1', 'no'):
+                    _, profile_set, range_set = stack_env(
+                        pkg, 'ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST',
+                        'FASTRTPS_DEFAULT_PROFILES_FILE=/etc/fastdds/profile.xml',
+                        f'THORNBOTS_REMOTE_DDS={value}').split('|')
+                    self.assertFalse(profile_set != 'unset' and range_set == 'LOCALHOST', (pkg, value))
+
+    def test_auto_launch_keeps_the_environment_it_always_had(self):
+        # auto.launch.py sets its nodes' DDS from remote_dds; with remote_dds:=true in
+        # AUTO_LAUNCH_ARGS its default profile must still be the image's, not the local one.
+        probe = (DDS + '\nthornbots_pkg_prefix="$PKG"\n' + LOCAL
+                 + '\nexec env "${auto_env[@]}" bash -c \'printf "%s|%s|%s" "$THORNBOTS_REMOTE_DDS" '
+                 '"${FASTRTPS_DEFAULT_PROFILES_FILE-unset}" "${ROS_AUTOMATIC_DISCOVERY_RANGE-unset}"\'')
+        with tempfile.TemporaryDirectory() as prefix:
+            profile = Path(prefix, 'share/thornbots_pkg/config/fastdds_local.xml')
+            profile.parent.mkdir(parents=True)
+            profile.write_text('<dds/>')
+            for pkg in (prefix, '/nonexistent'):
+                self.assertEqual(run(probe, f'PKG={pkg}'), 'false|unset|LOCALHOST')
+                self.assertEqual(run(probe, f'PKG={pkg}', 'THORNBOTS_REMOTE_DDS=true'),
+                                 'true|/etc/fastdds/profile.xml|unset')
+        self.assertIn('setsid env --default-signal=INT "${auto_env[@]}" ros2 launch thornbots_pkg '
+                      'auto.launch.py', SCRIPT)
+
+    def test_profile_is_chosen_before_any_ros_process_starts(self):
+        first_process = min(SCRIPT.index(cmd) for cmd in ('ros2 launch', 'ros2 run', 'ros2 bag'))
+        self.assertLess(SCRIPT.index(LOCAL), first_process)
+        self.assertLess(SCRIPT.index('thornbots_pkg_prefix=$(ros2 pkg prefix thornbots_pkg)'),
+                        SCRIPT.index(LOCAL))
 
     def test_foxglove_is_on_by_default_and_old_env_is_honoured(self):
         probe = FOXGLOVE + '\nprintf "%s" "$foxglove"; printf "|"'
