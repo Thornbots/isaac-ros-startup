@@ -156,7 +156,7 @@ sudo systemctl start thornbots
 
 Disabling does not reconnect Wi-Fi during this boot. Reboot to restore normal
 autoconnect. Host tests use fake `nmcli` executables only; hardware acceptance
-remains on the [robot checklist](../docs/ROADMAP.md#later-needs-a-robot).
+remains on the [robot checklist](../docs/ROBOT_TESTS.md#robot-acceptance).
 
 ## Use
 
@@ -384,6 +384,7 @@ the default (off); they keep an explicit `ENABLE_FOXGLOVE=false`.
 **Domain per robot.** Each robot's stack runs on its own `ROS_DOMAIN_ID`
 (sentry 7, standard 3, hero 1; `launch.env`), because the profile's
 tailscale peers let one robot's TF and `ref_sys` reach another on the same
-domain (sentry's flipped standard's team colour, 2026-10-26). A shell or
-laptop joining a robot needs `export ROS_DOMAIN_ID=<robot's>`: the image's
-`/etc/bash.bashrc` still sets 1.
+domain (sentry's flipped standard's team colour, 2026-10-26). A laptop
+joining a robot needs `export ROS_DOMAIN_ID=<robot's>`: the image's
+`/etc/bash.bashrc` defaults to 1. A shell in the robot's container inherits its
+domain, except in images built before common #38, which set 1.
