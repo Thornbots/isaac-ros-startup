@@ -24,8 +24,9 @@ done
 boot "CUDA ready ($out)"
 
 # /etc/bash.bashrc sets these for interactive shells only. Remote DDS is off
-# unless THORNBOTS_REMOTE_DDS is true/1: then no profile (its Tailscale peers
-# would defeat the range) and LOCALHOST discovery. Exported so auto.launch.py's
+# unless THORNBOTS_REMOTE_DDS is true/1. Off: never the image's profile (its
+# Tailscale peers would reach other machines); LOCALHOST discovery only until
+# thornbots_pkg's loopback profile replaces it below. Exported so auto.launch.py's
 # remote_dds argument defaults to the same answer.
 case "${THORNBOTS_REMOTE_DDS:-false}" in
     1|true|TRUE|True)
@@ -57,7 +58,30 @@ else
     source /workspaces/ros2_ws/install/setup.bash
 fi
 set -u
-echo "[thornbots] thornbots_pkg from $(ros2 pkg prefix thornbots_pkg)"
+thornbots_pkg_prefix=$(ros2 pkg prefix thornbots_pkg)
+echo "[thornbots] thornbots_pkg from $thornbots_pkg_prefix"
+
+# Remote DDS off: everything else started here (the YOLO launch, video
+# republisher, bag recorder, Foxglove) uses the loopback profile auto.launch.py
+# sets for its own nodes: SHM and 127.0.0.1 UDP, peers 0-127. The LOCALHOST
+# range announces only to ids 0-31, so two of its processes past id 31 never
+# found each other. Without the file (an older overlay or image) the range
+# stays and the robot still starts. Never both. auto.launch.py keeps the
+# environment it always had and sets its nodes' DDS from remote_dds itself,
+# so remote_dds:=true in AUTO_LAUNCH_ARGS still means the image's profile.
+auto_env=()
+if [[ "$THORNBOTS_REMOTE_DDS" == false ]]; then
+    auto_env=(-u FASTRTPS_DEFAULT_PROFILES_FILE ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+    local_profile="$thornbots_pkg_prefix/share/thornbots_pkg/config/fastdds_local.xml"
+    if [[ -f "$local_profile" && -r "$local_profile" ]]; then
+        unset ROS_AUTOMATIC_DISCOVERY_RANGE
+        export FASTRTPS_DEFAULT_PROFILES_FILE="$local_profile"
+    else
+        echo "[thornbots] WARNING: no $local_profile; using the LOCALHOST discovery" \
+            "range, so nodes past participant id 31 may not find each other" >&2
+    fi
+fi
+boot "DDS profile ${FASTRTPS_DEFAULT_PROFILES_FILE:-none}, range ${ROS_AUTOMATIC_DISCOVERY_RANGE:-unset}"
 
 source /opt/thornbots-startup/engine-plan.sh
 engine_select || exit 1
@@ -70,7 +94,7 @@ model_args=(engine_file_path:="$ENGINE_FILE")
 # group (pgid == the job's pid) so stop() can signal ros2 run's wrapper and the
 # real binary under it together.
 # shellcheck disable=SC2086  # *_LAUNCH_ARGS are space-separated name:=value lists
-setsid env --default-signal=INT ros2 launch thornbots_pkg auto.launch.py \
+setsid env --default-signal=INT "${auto_env[@]}" ros2 launch thornbots_pkg auto.launch.py \
     lidar_serial_port:="${LIDAR_SERIAL_DEVICE:-/host-dev/rplidar}" \
     localization_mode:="${LOCALIZATION_MODE:-amcl}" \
     center_weight:="${CENTER_WEIGHT:-1.0}" \

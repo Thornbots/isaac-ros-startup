@@ -359,11 +359,25 @@ and `RMW_IMPLEMENTATION` from `/etc/bash.bashrc`, which a non-interactive
 shell never reads, so `thornbots-launch.sh` sets them itself.
 
 **Remote DDS is off by default.** `THORNBOTS_REMOTE_DDS=false` in `launch.env`
-makes the stack send no discovery to other machines: no Fast DDS profile and
-`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` (the profile's Tailscale peers would
-override the range). `ros2 topic list` from a laptop then shows nothing; use
-Foxglove. `THORNBOTS_REMOTE_DDS=true` plus `sudo systemctl restart thornbots`
-restores the profile and cross-machine `ros2`; the robot must also be on the
+makes the stack send no discovery to other machines. `auto.launch.py` picks its
+nodes' DDS from its `remote_dds` argument: off means `thornbots_pkg`'s
+`config/fastdds_local.xml` (shared memory and 127.0.0.1 UDP, peers 127.0.0.1
+with participant ids 0-127). Everything else `thornbots-launch.sh` starts (the
+YOLO launch, video republisher, bag recorder and Foxglove) now gets that same
+file, with no `ROS_AUTOMATIC_DISCOVERY_RANGE` and never the image's Tailscale
+profile. They used to get the LOCALHOST range, which announces only to
+participant ids 0-31: two of its processes both past id 31 never found each
+other, and the stack has more than 32 participants. `auto.launch.py` itself is
+started with the environment it always had, so `remote_dds:=true` in
+`AUTO_LAUNCH_ARGS` still gives its nodes the image's profile. If the overlay
+(or image snapshot) has no `fastdds_local.xml` (`thornbots_pkg` before
+2026-11-06), the launcher warns and keeps the LOCALHOST range, as before; the
+robot still starts. `[boot] DDS profile ...` in the journal says which applied.
+Attached shells get the same transports from the image's `fastdds_shell.xml`
+(images built since isaac_ros_common PR 38). `ros2 topic list` from a laptop
+shows nothing; use Foxglove. `THORNBOTS_REMOTE_DDS=true` plus
+`sudo systemctl restart thornbots` restores the image's peer profile and
+cross-machine `ros2`, exactly as before; the robot must also be on the
 laptop's `ROS_DOMAIN_ID`. Existing `launch.env` files lack the key and so get
 the default (off); they keep an explicit `ENABLE_FOXGLOVE=false`.
 
