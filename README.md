@@ -50,7 +50,7 @@ service runs the workspace overlay and refuses to start if it is missing or was
 built against an image other than the workspace's `.robot-image`; rebuild with
 `build_robot_overlay.sh`. It never pulls or builds at boot. For recovery,
 `USE_WS_OVERLAY=false` runs the applications baked into the image. It accepts
-`true`/`false` in any case or `1`/`0`; anything else stops startup. Older versions read
+`true`/`false` in any case or `1`/`0`; empty means `true`, and anything else stops startup. Older versions read
 `True` and `1` as off, so check existing robots before upgrading. An explicit
 `THORNBOTS_IMAGE` overrides the pin.
 
