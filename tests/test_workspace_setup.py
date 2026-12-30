@@ -1,4 +1,3 @@
-"""Exercise missing, complete and partially shadowed robot overlays."""
 import pathlib
 import subprocess
 import sys

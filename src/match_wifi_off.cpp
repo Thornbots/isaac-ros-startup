@@ -14,7 +14,7 @@ int wait_for(pid_t pid) {
   do { result = waitpid(pid, &status, 0); } while (result < 0 && errno == EINTR);
   return result == pid && WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
-// nmcli terse output escapes colons and backslashes in device names.
+// nmcli terse output escapes colons and backslashes.
 std::vector<std::string> fields(const std::string &line) {
   std::vector<std::string> result(1);
   bool escape = false;

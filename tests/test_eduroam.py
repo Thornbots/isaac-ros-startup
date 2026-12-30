@@ -1,4 +1,3 @@
-"""Exercise profile reuse and credential-free instructions with a fake nmcli."""
 import os
 from pathlib import Path
 import subprocess

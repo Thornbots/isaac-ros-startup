@@ -9,7 +9,7 @@
 #include <cstring>
 #include <cstddef>
 
-// Return 1 for a consumed valid request, 0 if absent, -1 on rejection/error.
+// 1: consumed a valid request. 0: absent. -1: rejected or error.
 inline int consume_request(const char *directory, const char *name,
                           const char *expected, std::size_t length) {
   if (length >= 128) { return -1; }
@@ -18,7 +18,7 @@ inline int consume_request(const char *directory, const char *name,
   const int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) {
     const int error = errno;
-    // Remove a rejected symlink so PathExists does not repeatedly trigger it.
+    // Remove a rejected symlink, or PathExists triggers on it forever.
     if (error == ELOOP) { unlinkat(dir, name, 0); }
     close(dir);
     if (error == ENOENT) { return 0; }
@@ -27,7 +27,7 @@ inline int consume_request(const char *directory, const char *name,
   struct stat info {};
   const bool regular = fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
     info.st_nlink == 1 && (info.st_mode & 07777) == 0600;
-  // Consume before validation or shutdown; failures must never replay a request.
+  // Consume before validating: a failure must never replay a request.
   const bool consumed = unlinkat(dir, name, 0) == 0;
   close(dir);
   char data[128] {};

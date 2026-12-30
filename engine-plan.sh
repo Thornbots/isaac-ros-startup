@@ -1,9 +1,6 @@
 # shellcheck shell=bash
-# engine-plan.sh: reuse only a TensorRT plan known to be complete. Sourced by
-# thornbots-launch.sh; uses ENGINE_PATH, ONNX_PATH and ROS_LOG_DIR.
-# TensorRTNode saves a plan with no rename or fsync, so it builds into
-# <plan>.building, renamed once loaded. <plan>.sha256 marks a plan that loaded.
-# README.md, "Engine plan" has the rationale.
+# TensorRTNode saves a plan with no rename or fsync, so it builds into <plan>.building, renamed
+# once loaded. <plan>.sha256 marks a plan that loaded. See README.md, "Engine plan".
 
 engine_sum() { sha256sum < "$1" | cut -d' ' -f1; }
 
@@ -13,8 +10,6 @@ engine_set_aside() {
     mv -f "$ENGINE_PATH" "$ENGINE_PATH.rejected"
 }
 
-# Sets ENGINE_STATE (verified, unverified or build) and ENGINE_FILE, the path
-# to give the node. Fails when there is neither a usable plan nor an ONNX.
 engine_select() {
     ENGINE_STATE=build ENGINE_FILE="$ENGINE_PATH.building"
     # A leftover from an interrupted build would be loaded as finished.
@@ -39,16 +34,14 @@ engine_select() {
 
 engine_log() { grep -qsF -- "$1" "$ROS_LOG_DIR"/*/launch.log; }
 
-# True once per host boot, so a hang that repeats can't keep restarting the stack.
+# Once per host boot, so a hang that repeats can't keep restarting the stack.
 engine_may_restart() {
     local flag="$ENGINE_PATH.timedout" id
     id=$(cat "${ENGINE_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)
     [[ -n "$id" && "$(cat "$flag" 2>/dev/null)" != "$id" ]] && echo "$id" > "$flag"
 }
 
-# Blocks until launch_ros reports the TensorRT component. 0: loaded, plan kept.
-# 1: failed. 2: hung past the limit; the plan is not judged.
-# Limits are in seconds, 0 for none. README.md, "Engine plan" explains them.
+# 0: loaded. 1: failed. 2: hung past the limit; says nothing about the plan.
 engine_watch() {
     local name=ENGINE_LOAD_TIMEOUT_S fallback=300 limit waited=0
     [[ "$ENGINE_STATE" != build ]] || { name=ENGINE_BUILD_TIMEOUT_S fallback=0; }
@@ -61,7 +54,7 @@ engine_watch() {
     until engine_log "Loaded node '/tensor_rt'"; do
         engine_log "Failed to load node 'tensor_rt'" && return 1
         sleep 1
-        # Counted, not read from the clock, which NTP can step.
+        # Counted, not read from the clock, which can step.
         (( ++waited ))
         if (( limit && waited % limit == 0 )); then
             if engine_may_restart; then
@@ -77,8 +70,7 @@ engine_watch() {
     return 0
 }
 
-# The node ignores write errors, so a new plan must have the size it logged.
-# Its log file is flushed every few seconds.
+# The node ignores write errors, so check the size it logged. Its log flushes every few seconds.
 engine_accept() {
     local size='' i
     [[ "$ENGINE_STATE" == verified ]] && return 0
@@ -101,9 +93,7 @@ engine_accept() {
         echo "[thornbots] engine plan loaded and marked complete: $ENGINE_PATH"
 }
 
-# After a failed load. A plan that has loaded before gets one more start, in
-# case the GPU was at fault, before it is rebuilt. $1 is engine_watch's status:
-# a hang (2) says nothing about the plan.
+# A plan that loaded before gets one more start, in case the GPU was at fault. $1: engine_watch's status.
 engine_reject() {
     [[ "${1:-}" != 2 ]] || return 0
     case "$ENGINE_STATE" in

@@ -1,4 +1,3 @@
-"""Exercise installer, mount and launch wiring with fake commands in a temporary tree."""
 import os
 import re
 from pathlib import Path
@@ -58,7 +57,6 @@ with tempfile.TemporaryDirectory(prefix='mmm-wiring-') as tmp:
                           re.sub(r'^ISAAC_ROS_WS_HOST=.*$', f'ISAAC_ROS_WS_HOST={configured_ws}',
                                  cfg.read_text(), flags=re.MULTILINE),
                           flags=re.MULTILINE))
-    # Distinguish the preserved workspace from --ws without requiring extra groups.
     stat = root / 'bin/stat'
     stat.write_text(f'#!/bin/sh\nif [ "$1" = -c ] && [ "$2" = %g ] && '
                     f'[ "$3" = "{configured_ws}" ]; then echo 12345; '
@@ -72,7 +70,6 @@ with tempfile.TemporaryDirectory(prefix='mmm-wiring-') as tmp:
     log.write_text('')
     run(installer, '--ws', str(root / 'workspace'), env=env)
     assert marker.exists() and 'enable --now thornbots-mmm-poweroff.path' not in log.read_text()
-    # Execute the actual gate and launch arguments without running the robot stack.
     startup = (source / 'thornbots-start.sh').read_text()
     assert '-e AUTO_LAUNCH_ARGS' in startup
     block = startup[startup.index('mmm_mount=()'):startup.index('# ── Image:')]
@@ -109,7 +106,6 @@ with tempfile.TemporaryDirectory(prefix='mmm-wiring-') as tmp:
     assert 'arg=map_output_dir:=/tmp/maps' in output
     assert 'type=bind' not in output and 'mmm_shutdown_after_save:=' not in output
     marker.touch()
-    # Both opt-ins survive reinstall and append after operator arguments.
     run(installer, '--ws', str(root / 'workspace'), '--enable-match-wifi-off', env=env)
     wifi_marker = root / 'etc/thornbots/match-wifi-off.enabled'
     assert wifi_marker.exists()

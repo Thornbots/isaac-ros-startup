@@ -24,7 +24,6 @@ std::string wall(const char *format) {
   std::strftime(result, sizeof(result), format, &local);
   return result;
 }
-// Python's UTF-8 decoder emits one replacement per invalid sequence.
 std::string decode(const std::string &raw) {
   std::string result;
   for (std::size_t i = 0; i < raw.size();) {
