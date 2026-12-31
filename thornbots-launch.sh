@@ -69,6 +69,10 @@ source /opt/thornbots-startup/engine-plan.sh
 engine_select || exit 1
 model_args=(engine_file_path:="$ENGINE_FILE")
 [[ "$ENGINE_STATE" != build ]] || model_args+=(model_file_path:="$ONNX_PATH")
+panel=$(sed -nE 's/^ *plate\.light_bar_(spacing|length)_m: *([0-9.]+).*/\1=\2/p' \
+    "$(ros2 pkg prefix roi_depth_query)/share/roi_depth_query/config/armor_geometry.yaml" 2>/dev/null | paste -sd' ' -)
+echo "[thornbots] vision: model=$ENGINE_FILE confidence=${CONFIDENCE_THRESHOLD:-0.45}" \
+    "panel_m: ${panel:-unknown}${YOLO_LAUNCH_ARGS:+ (YOLO_LAUNCH_ARGS may override: $YOLO_LAUNCH_ARGS)}"
 
 # Background jobs here start with SIGINT ignored, so env restores it or stop() never lands.
 # setsid gives each job a process group, so stop() reaches ros2 run's child too.
