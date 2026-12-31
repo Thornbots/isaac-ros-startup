@@ -92,6 +92,7 @@ setsid env --default-signal=INT ros2 launch realsense_yolov8_nitros_bridge isaac
     num_classes:="${NUM_CLASSES:-8}" \
     confidence_threshold:="${CONFIDENCE_THRESHOLD:-0.25}" \
     nms_threshold:="${NMS_THRESHOLD:-0.45}" \
+    duplicate_iou_threshold:="${DUPLICATE_IOU_THRESHOLD:-0.6}" \
     enable_serial_bridge:=False \
     camera_initial_reset:="${CAMERA_INITIAL_RESET:-True}" \
     enable_snapshot:="${ENABLE_SNAPSHOT:-False}" \
