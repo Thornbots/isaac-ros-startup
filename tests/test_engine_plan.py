@@ -113,7 +113,7 @@ class EnginePlan(unittest.TestCase):
         self.assertIn(f'[thornbots] vision: model={self.plan} confidence=0.3 '
                       'panel_m: spacing=0.10931 length=0.08359\n', self.output)
         self.start(lambda: len(self.launches()) == 2, YOLO_LAUNCH_ARGS='confidence_threshold:=0.2')
-        self.assertIn('confidence=0.45 panel_m: unknown (YOLO_LAUNCH_ARGS may override: '
+        self.assertIn('confidence=0.35 panel_m: unknown (YOLO_LAUNCH_ARGS may override: '
                       'confidence_threshold:=0.2)', self.output)
 
     def test_interrupted_build_is_never_reused(self):
