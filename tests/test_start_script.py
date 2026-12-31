@@ -63,6 +63,20 @@ class StartScript(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('No engine yet', result.stdout)
 
+    def test_duplicate_iou_threshold_reaches_the_yolo_launch(self):
+        self.assertIn(' -e DUPLICATE_IOU_THRESHOLD ', between('docker run --rm', 'rc=$?'))
+        launch = (SOURCE / 'thornbots-launch.sh').read_text()
+        first = launch.index('setsid env --default-signal=INT ros2 launch realsense_yolov8')
+        block = ('setsid() { printf "%s\\n" "$@"; }\nmodel_args=()\n'
+                 + launch[first:launch.index('yolo_pid=$!', first)] + '\nwait\n')
+        for env, expected in (({}, '0.6'), ({'DUPLICATE_IOU_THRESHOLD': ''}, '0.6'),
+                              ({'DUPLICATE_IOU_THRESHOLD': '0'}, '0')):
+            with self.subTest(env=env):
+                result = self.bash(block, **env)
+                self.assertIn(f'duplicate_iou_threshold:={expected}', result.stdout.splitlines(),
+                              result.stderr)
+                self.assertIn('nms_threshold:=0.45', result.stdout.splitlines())
+
     def overlay(self, value, marker=None):
         self.fake('docker', 'echo sha256:image\n')
         workspace = self.root / 'ws'
