@@ -1,9 +1,4 @@
 #!/bin/bash
-# install.sh: install and enable thornbots.service on this robot.
-#   sudo bash install.sh [--ws /path/to/isaac_ros-dev]
-# Writes /etc/thornbots/launch.env from launch.env with the workspace, UID
-# and GID filled in, keeping an existing one (it may hold tuned values)
-# unless --reset-config. Installs the scripts to /usr/local/lib/thornbots.
 set -euo pipefail
 
 WS="" RESET=0 MMM_SHUTDOWN=0 MATCH_WIFI_OFF=0
@@ -38,7 +33,7 @@ install -m 755 "$SRC/eduroam.sh" "$SRC/camera-power-cycle.sh" "$SRC/thornbots-la
 install -m 644 "$SRC/mcap-storage.yaml" /usr/local/lib/thornbots/
 install -m 755 "$SRC/thornbots-start.sh" /usr/local/bin/thornbots-start.sh
 install -m 644 "$SRC/thornbots.service" /etc/systemd/system/thornbots.service
-# Keep logind from deleting the stack's Fast DDS segments on logout.
+# Applies RemoveIPC=no.
 install -D -m 644 "$SRC/logind-thornbots.conf" /etc/systemd/logind.conf.d/thornbots.conf
 systemctl restart systemd-logind
 
@@ -57,8 +52,7 @@ fi
 install -d -o "$OWNER" -g "$(stat -c %g "$WS")" "$HOME_DIR/logs"
 
 if [[ "$MMM_SHUTDOWN" == 1 ]]; then
-    # The root-owned directory grants only the configured container group access.
-    # Read the preserved config as startup does, so reinstall keeps UID/GID aligned.
+    # Read the preserved config, as startup does, so a reinstall keeps the group aligned.
     # shellcheck source=/dev/null
     source "$CFG"
     mmm_ws="${ISAAC_ROS_WS_HOST:-$WS}"
@@ -71,8 +65,6 @@ if [[ "$MMM_SHUTDOWN" == 1 ]]; then
     install -m 644 /dev/null /etc/thornbots/mmm-shutdown.enabled
 fi
 if [[ "$MATCH_WIFI_OFF" == 1 ]]; then
-    # The root-owned directory grants only the configured container group access.
-    # Read the preserved config as startup does, so reinstall keeps UID/GID aligned.
     # shellcheck source=/dev/null
     source "$CFG"
     wifi_ws="${ISAAC_ROS_WS_HOST:-$WS}"

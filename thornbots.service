@@ -1,9 +1,4 @@
-# /etc/systemd/system/thornbots.service: the robot stack at boot (Jazzy).
-# Installed by install.sh. Logs: journalctl -u thornbots -f
-# Debug by hand: sudo /usr/local/bin/thornbots-start.sh
-# No network-online wait: the robot runs air-gapped, and waiting costs boot
-# time. Nodes started before Wi-Fi is up aren't reachable over tailscale.
-# see README.md for design rationale
+# No network-online wait: the robot runs air-gapped.
 
 [Unit]
 Description=Thornbots robot stack (Isaac ROS container)
@@ -16,7 +11,7 @@ Type=simple
 ExecStartPre=-/usr/bin/docker rm -f thornbots-runtime
 ExecStart=/usr/local/bin/thornbots-start.sh
 ExecStop=/usr/bin/docker stop --time 15 thornbots-runtime
-# thornbots-start.sh stops NTP for the run; sync again between runs.
+# thornbots-start.sh stops it for the run.
 ExecStopPost=-/usr/bin/systemctl start --no-block systemd-timesyncd
 Restart=on-failure
 RestartSec=5s

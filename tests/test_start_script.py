@@ -1,4 +1,3 @@
-"""Run blocks of thornbots-start.sh with fake clocks, docker, homes and USB helpers."""
 import os
 from pathlib import Path
 import pwd
@@ -35,7 +34,6 @@ class StartScript(unittest.TestCase):
             env={'PATH': path, 'T': str(self.root), 'ENV_FILE': 'launch.env', **env},
             capture_output=True, text=True, timeout=30, check=False)
 
-    # Workspace search (#35)
     def search(self, files):
         for name, text in files.items():
             path = self.root / 'home' / name
@@ -55,7 +53,6 @@ class StartScript(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('no workspace found', result.stderr)
 
-    # Model files (#41)
     def test_empty_engine_needs_an_onnx(self):
         block = between('# ── Model', '# ── Log')
         env = {'ISAAC_ROS_WS_HOST': str(self.root), 'ENGINE_REL_PATH': 'plan', 'ONNX_REL_PATH': 'onnx'}
@@ -66,7 +63,6 @@ class StartScript(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('No engine yet', result.stdout)
 
-    # Overlay switch (#38)
     def overlay(self, value, marker=None):
         self.fake('docker', 'echo sha256:image\n')
         workspace = self.root / 'ws'
@@ -97,7 +93,6 @@ class StartScript(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn('USE_WS_OVERLAY', result.stderr)
 
-    # Snapshot directory (#36)
     def snapshots(self, path, owner, flag='True'):
         block = between('mkdir -p "$LOG_DIR"', 'RUN=$((').replace(
             '/var/lib/thornbots', f'{self.root}/lib')
@@ -108,7 +103,6 @@ class StartScript(unittest.TestCase):
 
     def test_snapshot_flag_spellings(self):
         owner = pwd.getpwuid(os.geteuid())
-        # An unwritable directory, reported only when snapshots are on.
         self.fake('setpriv', 'exit 1\n')
         for flag, on, typo in (
                 ('true', True, False), ('True', True, False), ('TRUE', True, False),
@@ -132,7 +126,6 @@ class StartScript(unittest.TestCase):
         subprocess.run(['setpriv', '--reuid', str(owner.pw_uid), '--regid', str(owner.pw_gid),
                         '--clear-groups', 'touch', str(fresh / 'image.png')], check=True)
 
-        # An existing directory keeps its owner; startup warns and carries on.
         existing = self.root / 'existing'
         existing.mkdir(mode=0o755)
         result = self.snapshots(existing, owner)
@@ -146,12 +139,9 @@ class StartScript(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('WARNING: could not give', result.stderr)
 
-    # Camera recovery (#33) and the clock watcher (#37)
     def launch(self, camera=1, **env):
-        """Run from the CDI spec to the end; $T/step is the fake clock's offset."""
+        """$T/step is the fake clock's offset."""
         self.fake('date', 'echo "$(( $(/usr/bin/date +%s) + $(cat "$T/step") )).0"\n')
-        # docker run: register after REGISTER_S, run RUN_S (steps the clock when
-        # STEP_IN_RUN is set) and exit 0, or 143 once stopped.
         self.fake('docker', '''
 if [[ "$1" == stop ]]; then
     echo stop >> "$T/calls"

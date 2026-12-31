@@ -1,4 +1,3 @@
-"""Run camera-power-cycle.sh against a fake sysfs tree."""
 import os
 from pathlib import Path
 import subprocess
@@ -28,7 +27,6 @@ with tempfile.TemporaryDirectory(prefix='camera-power-') as tmp:
     hub(root, '1-2')
     disables = sorted(root.glob('*/*/*-port*/disable'))
 
-    # Camera already present: nothing is touched.
     cam = root / '2-1.2'
     cam.mkdir()
     (cam / 'idVendor').write_text('8086\n')
@@ -37,27 +35,22 @@ with tempfile.TemporaryDirectory(prefix='camera-power-') as tmp:
         d.write_text('x\n')
     assert run(root, '2-1', '1-2').returncode == 0
     assert run(root, '--check').returncode == 0
-    # An unlisted model still counts by its product name.
     (cam / 'idProduct').write_text('ffff\n')
     (cam / 'product').write_text('Intel(R) RealSense(TM) Depth Camera 999\n')
     assert run(root, '--check').returncode == 0
     assert all(d.read_text() == 'x\n' for d in disables)
 
-    # Another Intel device is not a camera; --check never touches the ports.
     (cam / 'idProduct').write_text('0026\n')
     (cam / 'product').write_text('AX201 Bluetooth\n')
     assert run(root, '--check').returncode == 1
     assert run(root).returncode == 1
     assert all(d.read_text() == 'x\n' for d in disables)
 
-    # Camera absent and stays absent: every port of both hubs is cycled
-    # (ends enabled) and the helper reports failure.
     result = run(root, '2-1', '1-2')
     assert result.returncode == 1, result
     assert len(disables) == 8
     assert all(d.read_text() == '0\n' for d in disables)
 
-    # No such hub: fails without writing anything.
     result = run(root, '9-9')
     assert result.returncode == 1 and 'no switchable ports' in result.stderr, result
 print('ok')

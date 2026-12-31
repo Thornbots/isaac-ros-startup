@@ -1,5 +1,4 @@
 #!/bin/bash
-# Build on the robot host; CUDA headers and libraries are not needed.
 set -euo pipefail
 src=$(dirname "$(readlink -f "$0")")
 destination=${1:-"$src/build"}

@@ -12,5 +12,5 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 ReadWritePaths=/run/thornbots-net
-# The system D-Bus socket remains accessible for NetworkManager.
+# NetworkManager's D-Bus socket.
 RestrictAddressFamilies=AF_UNIX

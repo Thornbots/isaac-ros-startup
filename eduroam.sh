@@ -1,5 +1,4 @@
 #!/bin/bash
-# Configure existing eduroam profiles without reading or handling secrets.
 set -euo pipefail
 [[ "$(id -u)" == 0 ]] || { echo "run with sudo" >&2; exit 1; }
 profile_list=$(nmcli -g UUID connection show)

@@ -1,4 +1,3 @@
-"""thornbots-launch.sh resolves the remote-DDS and Foxglove switches as documented."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -6,7 +5,6 @@ import unittest
 
 SCRIPT = (Path(__file__).resolve().parents[1] / 'thornbots-launch.sh').read_text()
 DDS = SCRIPT[SCRIPT.index('case "${THORNBOTS_REMOTE_DDS'):SCRIPT.index('boot "remote DDS')]
-# Remote DDS off: the loopback profile replaces the LOCALHOST range once ROS is sourced.
 LOCAL = SCRIPT[SCRIPT.index('if [[ "$THORNBOTS_REMOTE_DDS" == false ]]'):SCRIPT.index('boot "DDS profile')]
 FOXGLOVE = SCRIPT[SCRIPT.index('foxglove="${'):SCRIPT.index('if [[ "${foxglove,,}"')]
 
@@ -21,7 +19,6 @@ def run(snippet, *assignments):
 
 
 def stack_env(prefix, *assignments):
-    """DDS environment of every process the launcher starts, for a thornbots_pkg at prefix."""
     return run(f'{DDS}\nthornbots_pkg_prefix={prefix}\n{LOCAL}', *assignments)
 
 
@@ -49,7 +46,6 @@ class StartupSwitchTest(unittest.TestCase):
                 self.assertEqual(stack_env(prefix, *extra), f'false|{profile}|unset', extra)
 
     def test_remote_dds_off_without_the_profile_keeps_the_localhost_range(self):
-        # An older overlay or image: the robot still starts, with the previous discovery.
         with tempfile.TemporaryDirectory() as prefix:
             stale = 'FASTRTPS_DEFAULT_PROFILES_FILE=/etc/fastdds/profile.xml'
             self.assertEqual(stack_env(prefix, stale), 'false|unset|LOCALHOST')
@@ -69,7 +65,6 @@ class StartupSwitchTest(unittest.TestCase):
                     'true|/etc/fastdds/profile.xml|unset')
 
     def test_a_profile_is_never_combined_with_the_localhost_range(self):
-        # Every exit of the remote-DDS logic sets at most one of the two.
         with tempfile.TemporaryDirectory() as prefix:
             with_file = Path(prefix, 'with')
             profile = with_file / 'share/thornbots_pkg/config/fastdds_local.xml'
@@ -84,8 +79,7 @@ class StartupSwitchTest(unittest.TestCase):
                     self.assertFalse(profile_set != 'unset' and range_set == 'LOCALHOST', (pkg, value))
 
     def test_auto_launch_keeps_the_environment_it_always_had(self):
-        # auto.launch.py sets its nodes' DDS from remote_dds; with remote_dds:=true in
-        # AUTO_LAUNCH_ARGS its default profile must still be the image's, not the local one.
+        # With remote_dds:=true in AUTO_LAUNCH_ARGS the default profile must be the image's.
         probe = (DDS + '\nthornbots_pkg_prefix="$PKG"\n' + LOCAL
                  + '\nexec env "${auto_env[@]}" bash -c \'printf "%s|%s|%s" "$THORNBOTS_REMOTE_DDS" '
                  '"${FASTRTPS_DEFAULT_PROFILES_FILE-unset}" "${ROS_AUTOMATIC_DISCOVERY_RANGE-unset}"\'')

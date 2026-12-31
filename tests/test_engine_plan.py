@@ -1,4 +1,3 @@
-"""Run thornbots-launch.sh with fake launches: only a complete engine plan is reused."""
 import hashlib
 import os
 from pathlib import Path
@@ -12,7 +11,7 @@ import unittest
 SOURCE = Path(sys.argv.pop(1)).resolve()
 PLAN = b'finished plan' * 100
 
-# Stands in for ros2: the YOLO launch behaves like TensorRTNode under launch_ros.
+# The fake YOLO launch behaves like TensorRTNode under launch_ros.
 ROS2 = r'''#!/bin/bash
 [[ "$1 $2" == "pkg prefix" ]] && { echo /fake; exit; }
 [[ "$1" == launch ]] || exec sleep 60
@@ -71,7 +70,6 @@ class EnginePlan(unittest.TestCase):
         self.runs = 0
 
     def start(self, until=None, **env):
-        """Run the stack until it exits, or stop it as docker does once until() holds."""
         self.runs += 1
         process = subprocess.Popen(
             ['bash', str(self.script)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -111,7 +109,7 @@ class EnginePlan(unittest.TestCase):
         self.assert_complete()
 
     def test_short_write_is_not_kept(self):
-        # Nothing on disk changes when a plan is refused, so allow the 1 s poll to pass.
+        # Nothing on disk changes when a plan is refused, so let the 1 s poll pass.
         self.start(lambda: self.building.exists() and time.sleep(3) is None, DISK_FULL='1')
         self.assertIn('engine plan not saved', self.output)
         self.assertFalse(self.plan.exists() or self.marker.exists())
@@ -152,7 +150,6 @@ class EnginePlan(unittest.TestCase):
         self.assertEqual(self.plan.read_bytes(), PLAN)
         self.assertEqual(self.start(self.marker.exists), 0, self.output)
         self.assert_complete()
-        # An engine for another TensorRT version fails every time.
         self.start(GPU_FAULT='1')
         self.start(GPU_FAULT='1')
         self.assertTrue(self.rejected.exists())
@@ -174,7 +171,6 @@ class EnginePlan(unittest.TestCase):
         self.assertTrue(self.plan.exists())
 
     def hang(self, seconds, **env):
-        """Run against a TensorRT that logs nothing, for up to `seconds`."""
         until = time.monotonic() + seconds
         return self.start(lambda: time.monotonic() > until, HANG='1', **env)
 
@@ -183,7 +179,6 @@ class EnginePlan(unittest.TestCase):
         self.marker.write_text(hashlib.sha256(PLAN).hexdigest())
         self.assertEqual(self.hang(15, ENGINE_LOAD_TIMEOUT_S='2'), 2, self.output)
         self.assert_complete()
-        # Still hung after the restart: stay up so the rest of the stack keeps running.
         self.assertEqual(self.hang(5, ENGINE_LOAD_TIMEOUT_S='2'), 0, self.output)
         self.assertIn('running without detections', self.output)
         self.assert_complete()

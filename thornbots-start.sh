@@ -1,11 +1,4 @@
 #!/bin/bash
-# /usr/local/bin/thornbots-start.sh: run the robot stack in a container.
-# Called by thornbots.service: systemd -> this script -> docker run ->
-# workspace-entrypoint.sh (creates admin) -> gosu admin thornbots-launch.sh.
-# Config: /etc/thornbots/launch.env. Blank ISAAC_ROS_WS_HOST, HOST_USER_UID/GID
-# and THORNBOTS_IMAGE are auto-detected. Prints [boot] lines with
-# /proc/uptime so each stage's boot time is in the journal.
-# see README.md for design rationale
 set -euo pipefail
 
 boot() { echo "[boot] $(cut -d' ' -f1 /proc/uptime)s $*"; }
@@ -20,9 +13,7 @@ set -a
 source "$ENV_FILE"
 set +a
 
-# ── Clock: rtc0 (nvvrs-pseq-rtc on the sentry, no battery) loads as a module
-# ~10 s into boot and sets the clock to 1970, undoing timesyncd's restore of
-# its saved time. Wait for that (up to 20 s uptime), then redo the restore.
+# rtc0 has no battery: loading late in boot, it sets the clock to 1970. Wait, then restore.
 until [[ "$(cat /sys/class/rtc/rtc0/hctosys 2>/dev/null)" == 1 ]] ||
       (( $(cut -d. -f1 /proc/uptime) >= 20 )); do sleep 0.2; done
 saved=$(stat -c %Y /var/lib/systemd/timesync/clock 2>/dev/null || echo 0)
@@ -30,11 +21,10 @@ if (( $(date +%s) < saved )); then
     boot "clock $(date -u '+%F %T') UTC is behind timesyncd's saved time; restoring"
     date -s "@$saved" >/dev/null || echo "WARNING: date -s failed" >&2
 fi
-# No NTP step under a running stack: Wi-Fi mid-match would jump the clock by
-# however stale it is. thornbots.service's ExecStopPost starts it again.
+# No NTP step under a running stack; thornbots.service's ExecStopPost starts it again.
 systemctl stop systemd-timesyncd || echo "WARNING: could not stop timesyncd" >&2
 
-# ── Workspace: first ~/workspaces/isaac_ros-dev, else ISAAC_ROS_WS in dotfiles
+# ── Workspace (tests slice this script at the `# ──` and `# Flags follow` lines)
 if [[ -z "${ISAAC_ROS_WS_HOST:-}" ]]; then
     for c in /home/*/workspaces/isaac_ros-dev; do
         [[ -d "$c" ]] && { ISAAC_ROS_WS_HOST="$c"; break; }
@@ -66,7 +56,6 @@ if [[ -z "${ROS_DOMAIN_ID:-}" ]]; then
 fi
 boot "ROS_DOMAIN_ID ${ROS_DOMAIN_ID}"
 
-# Only the explicit installer opt-in exposes the fixed request directory.
 mmm_mount=()
 if [[ -f /etc/thornbots/mmm-shutdown.enabled ]]; then
     [[ -d /run/thornbots-mmm && ! -L /run/thornbots-mmm ]] || {
@@ -90,11 +79,10 @@ case "${USE_WS_OVERLAY:-true}" in
     *) echo "ERROR: USE_WS_OVERLAY='$USE_WS_OVERLAY' in $ENV_FILE must be true or false" >&2; exit 1 ;;
 esac
 
-# ── Image: the explicit pin, or the last successfully prepared registry image.
+# ── Image: the explicit pin, or the last prepared registry image.
 if [[ -z "${THORNBOTS_IMAGE:-}" && -f "$ISAAC_ROS_WS_HOST/.robot-image" ]]; then
     THORNBOTS_IMAGE=$(cat "$ISAAC_ROS_WS_HOST/.robot-image")
 fi
-# Baked-image mode remains an explicit recovery path for existing installations.
 if [[ -z "${THORNBOTS_IMAGE:-}" && "$USE_WS_OVERLAY" == false ]]; then
     THORNBOTS_IMAGE=$(docker images --format '{{.Repository}}:{{.Tag}}' nvcr.io/nvidia/isaac/ros |
                       grep -m1 -E ':isaac_ros-realsense-thornbots_[0-9a-f]+-arm64-jetpack$' || true)
@@ -110,24 +98,21 @@ if [[ "$USE_WS_OVERLAY" == true ]]; then
         echo "ERROR: overlay missing or built against another image; run build_robot_overlay.sh" >&2
         exit 1; }
 fi
-# Pin this run even if a mutable tag moves while startup is in progress.
+# Pin this run: a mutable tag may move during startup.
 THORNBOTS_IMAGE=$image_id
 
-# ── Model: the engine, or the ONNX TensorRT builds it from on first start
+# ── Model:
 ENGINE_HOST="${ISAAC_ROS_WS_HOST}/${ENGINE_REL_PATH}"
 ONNX_HOST="${ISAAC_ROS_WS_HOST}/${ONNX_REL_PATH}"
-# (engine-plan.sh, in the container, decides whether an existing one is reused).
 if [[ ! -s "$ENGINE_HOST" && ! -s "$ONNX_HOST" ]]; then
     echo "ERROR: $ENGINE_HOST and $ONNX_HOST are both missing or empty" >&2; exit 1
 fi
 [[ -s "$ENGINE_HOST" ]] || echo "No engine yet: TensorRT builds it from the ONNX (minutes)."
 
-# ── Log: named by a run counter, never the date: the wall clock can be
-# wrong until NTP syncs (README.md, "Logs survive a bad clock").
+# ── Log: named by a run counter, never the date, which can be wrong until NTP syncs.
 LOG_DIR="${LOG_DIR:-/var/log/thornbots}"
 mkdir -p "$LOG_DIR" /var/lib/thornbots
-# Snapshots are written in the container as the WS owner. An existing directory
-# keeps its owner; ownership problems warn, since the robot runs without them.
+# Ownership problems only warn: the robot runs without snapshots.
 if [[ ! -d "$SNAPSHOT_OUTPUT_HOST" ]]; then
     mkdir -p "$SNAPSHOT_OUTPUT_HOST"
     chown "$HOST_USER_UID:$HOST_USER_GID" "$SNAPSHOT_OUTPUT_HOST" ||
@@ -151,12 +136,9 @@ echo "$RUN" > /var/lib/thornbots/run-count
 RUN_NAME="thornbots-run$(printf %05d "$RUN")"
 LOG_FILE="${LOG_DIR}/${RUN_NAME}.log"
 ln -sfn "$(basename "$LOG_FILE")" "${LOG_DIR}/latest.log"
-# The run's bag and ROS node logs, written in the container as the WS owner.
 install -d -o "$HOST_USER_UID" -g "$HOST_USER_GID" "${LOG_DIR}/${RUN_NAME}"
 ln -sfn "$RUN_NAME" "${LOG_DIR}/latest"
 
-# ── Prune: oldest runs first while the disk has under LOG_MIN_FREE_GB free,
-# always keeping the newest LOG_KEEP_RUNS.
 pruned=()
 mapfile -t old < <(cd "$LOG_DIR" && ls -d thornbots-run[0-9]*.log 2>/dev/null |
                    sed 's/\.log$//' | sort | head -n "-${LOG_KEEP_RUNS:-5}")
@@ -167,9 +149,8 @@ for r in "${old[@]}"; do
     pruned+=("$r")
 done
 
-# Flags follow isaac-ros-cli's run_dev.py for aarch64, minus X11 and the TTY.
-# /dev stays the one --privileged gives; the host's is at /host-dev for the
-# hotplugging lidar (README.md, "Why /host-dev").
+# Flags follow isaac-ros-cli's run_dev.py for aarch64, minus X11 and the TTY. Never mount the
+# host's /dev over /dev: it hides the CDI GPU devices and CUDA fails.
 {
     echo "Run     : ${RUN}, boot $(cut -c1-8 /proc/sys/kernel/random/boot_id), uptime $(cut -d' ' -f1 /proc/uptime)s"
     echo "Image   : ${THORNBOTS_IMAGE}"
@@ -178,18 +159,14 @@ done
     if (( ${#pruned[@]} )); then
         echo "Pruned  : ${pruned[*]} (under ${LOG_MIN_FREE_GB:-20} GB free)"
     fi
-    # nvidia-cdi-refresh runs at boot before the GPU nodes are all there, or
-    # before udev gives them group video. Either spec breaks CUDA in the
-    # container, err=100 (sentry, 2026-10-01 and 2026-10-04 with `quiet`).
-    # So wait for nvgpu's last nodes and regenerate it every start (0.2 s).
+    # The boot-time CDI spec can predate the GPU nodes or their group, and then breaks CUDA:
+    # wait for nvgpu's last nodes and regenerate it every start.
     until [[ -e /dev/nvgpu/igpu0/tsg && -e /dev/nvidia0 ]] ||
           (( $(cut -d. -f1 /proc/uptime) >= 30 )); do
         dmesg | grep -q 'Bootstrap HS ACR failed' && break
         sleep 0.1
     done
-    # Some boots the GPU's firmware fails to load (ACR bootstrap failed, ~1 in
-    # 12 on the sentry, 2026-10-04) and only a reboot brings CUDA back. Reboot,
-    # at most 2 times in a row (counted in /var/lib/thornbots/gpu-reboots).
+    # Some boots the GPU's firmware fails to load, and only a reboot brings CUDA back.
     gpu_reboots=/var/lib/thornbots/gpu-reboots
     if [[ -e /dev/nvgpu/igpu0/tsg ]]; then
         rm -f "$gpu_reboots"
@@ -203,8 +180,6 @@ done
     nvidia-ctk cdi generate --output=/var/run/cdi/nvidia.yaml >/dev/null 2>&1 ||
         echo "WARNING: nvidia-ctk cdi generate failed"
     boot "CDI spec generated"
-    # Some cameras never enumerate after power-up until their hub port loses
-    # power (hero's D435i, 2026-10-30). Opt-in per robot: CAMERA_POWER_HUBS.
     if [[ -n "${CAMERA_POWER_HUBS:-}" ]] && ! "$LIB_DIR/camera-power-cycle.sh" --check; then
         if "$LIB_DIR/camera-power-cycle.sh" $CAMERA_POWER_HUBS; then
             boot "camera enumerated after power-cycling hubs ${CAMERA_POWER_HUBS}"
@@ -212,16 +187,11 @@ done
             echo "WARNING: no RealSense after power-cycling hubs ${CAMERA_POWER_HUBS}"
         fi
     fi
-    # The RealSense USB reset costs ~5 s. A camera fresh from boot doesn't
-    # need it; a restart in the same boot may follow a wedged camera.
+    # A camera fresh from boot needs no 5 s USB reset; a restart may follow a wedged one.
     CAMERA_INITIAL_RESET=True
     [[ -e /run/thornbots-started ]] || { CAMERA_INITIAL_RESET=False; touch /run/thornbots-started; }
-    # A wall-clock step breaks every node's stamps: the camera container
-    # aborts on negative times, amcl drops out. With timesyncd stopped none
-    # should come; on one, stop the stack and the exit code below restarts it.
-    # Started right before docker run: an earlier step reaches no node. If the
-    # container isn't registered yet, docker stop fails and is tried again.
-    # Also saves the time every 60 s, as timesyncd would, for the next boot.
+    # A wall-clock step breaks every node's stamps, so stop the stack; the exit code restarts it.
+    # Started before docker run: until the container is registered, docker stop fails and retries.
     step_flag=/run/thornbots-clock-step
     rm -f "$step_flag"
     offset() { awk -v w="$(date +%s.%N)" '{ printf "%.1f", w - $1 }' /proc/uptime; }

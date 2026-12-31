@@ -1,5 +1,3 @@
-"""Exercise the production pruning block without starting the robot service."""
-
 import os
 from pathlib import Path
 import subprocess
@@ -29,7 +27,6 @@ if (( n < LOW_CHECKS )); then echo 1G; else echo 100G; fi
         logs = root / f'logs-{low_checks}-{keep}'
         logs.mkdir()
         current = 'thornbots-run00006'
-        # Include an active text log: even keep=0 must protect the current run.
         for number in range(1, 7):
             name = f'thornbots-run{number:05}'
             (logs / name / 'bag').mkdir(parents=True)
