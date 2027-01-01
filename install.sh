@@ -29,7 +29,7 @@ install -d /etc/thornbots /usr/local/lib/thornbots
 HELPERS=$(mktemp -d)
 trap 'rm -rf "$HELPERS"' EXIT
 bash "$SRC/build-helpers.sh" "$HELPERS"
-install -m 755 "$SRC/eduroam.sh" "$SRC/camera-power-cycle.sh" "$SRC/thornbots-launch.sh" "$SRC/engine-plan.sh" "$SRC/workspace-setup.sh" "$HELPERS/cuda-probe" "$HELPERS/log-stamp" "$HELPERS/mmm-poweroff" "$HELPERS/match-wifi-off" /usr/local/lib/thornbots/
+install -m 755 "$SRC/eduroam.sh" "$SRC/camera-power-cycle.sh" "$SRC/thornbots-launch.sh" "$SRC/engine-plan.sh" "$SRC/workspace-setup.sh" "$HELPERS/cuda-probe" "$HELPERS/log-stamp" "$HELPERS/model-size" "$HELPERS/mmm-poweroff" "$HELPERS/match-wifi-off" /usr/local/lib/thornbots/
 install -m 644 "$SRC/mcap-storage.yaml" /usr/local/lib/thornbots/
 install -m 755 "$SRC/thornbots-start.sh" /usr/local/bin/thornbots-start.sh
 install -m 644 "$SRC/thornbots.service" /etc/systemd/system/thornbots.service

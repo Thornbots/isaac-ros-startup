@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 SOURCE = Path(sys.argv.pop(1)).resolve()
+MODEL_SIZE = Path(sys.argv.pop(1)).resolve()
 SCRIPT = (SOURCE / 'thornbots-start.sh').read_text()
 
 
@@ -55,13 +56,53 @@ class StartScript(unittest.TestCase):
 
     def test_empty_engine_needs_an_onnx(self):
         block = between('# ── Model', '# ── Log')
-        env = {'ISAAC_ROS_WS_HOST': str(self.root), 'ENGINE_REL_PATH': 'plan', 'ONNX_REL_PATH': 'onnx'}
+        env = {'ISAAC_ROS_WS_HOST': str(self.root), 'ENGINE_REL_PATH': 'plan', 'ONNX_REL_PATH': 'onnx',
+               'LIB_DIR': str(MODEL_SIZE.parent)}
         (self.root / 'plan').touch()
         self.assertEqual(self.bash(block, **env).returncode, 1)
         (self.root / 'onnx').write_text('onnx')
         result = self.bash(block, **env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('No engine yet', result.stdout)
+        self.assertIn("can't read an input size", result.stderr)
+
+    def test_model_size_must_match(self):
+        def field(number, data):
+            return bytes([number << 3 | 2, len(data)]) + data
+
+        def size(value):
+            return field(1, b'\x08' + bytes([value & 0x7f | 0x80, value >> 7]))
+        shape = field(1, b'\x08\x01') + field(1, b'\x08\x03') + size(544) + size(960)
+        graph = field(11, field(1, b'images') + field(2, field(1, b'\x08\x01' + field(2, shape))))
+        (self.root / 'onnx').write_bytes(b'\x08\x08' + field(7, graph))
+        block = (between('# ── Model', '# ── Log')
+                 + '\nbash -c \'echo "size $NETWORK_IMAGE_WIDTH $NETWORK_IMAGE_HEIGHT"\'')
+        env = {'ISAAC_ROS_WS_HOST': str(self.root), 'ENGINE_REL_PATH': 'plan', 'ONNX_REL_PATH': 'onnx',
+               'LIB_DIR': str(MODEL_SIZE.parent)}
+        good = self.bash(block, **env, NETWORK_IMAGE_WIDTH='960', NETWORK_IMAGE_HEIGHT='544')
+        self.assertEqual((good.returncode, good.stderr), (0, ''))
+        self.assertIn('size 960 544', good.stdout)
+        # A launch.env from before the two settings.
+        old = self.bash(block, **env, NETWORK_IMAGE_SIZE='960')
+        self.assertEqual(old.returncode, 1)
+        self.assertIn('takes 960x544, but launch.env sets 960x960; set NETWORK_IMAGE_WIDTH=960 and '
+                      'NETWORK_IMAGE_HEIGHT=544', old.stderr)
+
+    def test_clocks(self):
+        block = between('# ── Clocks', '# ── Workspace')
+        self.fake('nvpmodel', 'echo "NV Power Mode: MAXN_SUPER"; echo 2\n')
+        self.fake('jetson_clocks', 'touch "$T/locked"\n')
+        result = self.bash(block, LOCK_CLOCKS='false')
+        self.assertIn('not locked', result.stdout)
+        self.assertFalse((self.root / 'locked').exists())
+        result = self.bash(block)
+        self.assertIn('clocks locked\n[boot] power mode MAXN_SUPER', result.stdout)
+        self.assertTrue((self.root / 'locked').exists())
+        self.fake('jetson_clocks', 'echo broken; exit 1\n')
+        self.fake('nvpmodel', 'exit 1\n')
+        result = self.bash(block)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('jetson_clocks failed: broken', result.stderr)
 
     def test_duplicate_iou_threshold_reaches_the_yolo_launch(self):
         self.assertIn(' -e DUPLICATE_IOU_THRESHOLD ', between('docker run --rm', 'rc=$?'))

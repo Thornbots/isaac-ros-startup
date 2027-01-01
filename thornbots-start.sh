@@ -24,6 +24,15 @@ fi
 # No NTP step under a running stack; thornbots.service's ExecStopPost starts it again.
 systemctl stop systemd-timesyncd || echo "WARNING: could not stop timesyncd" >&2
 
+# ── Clocks: the governors are too slow for 60 fps. Only the run needs this, so failure isn't fatal.
+case "${LOCK_CLOCKS:-true}" in
+    [Tt][Rr][Uu][Ee]|1)
+        if out=$(jetson_clocks 2>&1); then boot "clocks locked"
+        else echo "WARNING: jetson_clocks failed: $out" >&2; fi ;;
+    *) boot "clocks not locked (LOCK_CLOCKS=${LOCK_CLOCKS})" ;;
+esac
+boot "power mode $(nvpmodel -q 2>/dev/null | sed -n 's/^NV Power Mode: //p' || true)"
+
 # ── Workspace (tests slice this script at the `# ──` and `# Flags follow` lines)
 if [[ -z "${ISAAC_ROS_WS_HOST:-}" ]]; then
     for c in /home/*/workspaces/isaac_ros-dev; do
@@ -106,6 +115,17 @@ ENGINE_HOST="${ISAAC_ROS_WS_HOST}/${ENGINE_REL_PATH}"
 ONNX_HOST="${ISAAC_ROS_WS_HOST}/${ONNX_REL_PATH}"
 if [[ ! -s "$ENGINE_HOST" && ! -s "$ONNX_HOST" ]]; then
     echo "ERROR: $ENGINE_HOST and $ONNX_HOST are both missing or empty" >&2; exit 1
+fi
+# Older launch.env files have only the square NETWORK_IMAGE_SIZE.
+NETWORK_IMAGE_WIDTH="${NETWORK_IMAGE_WIDTH:-${NETWORK_IMAGE_SIZE:-640}}"
+NETWORK_IMAGE_HEIGHT="${NETWORK_IMAGE_HEIGHT:-${NETWORK_IMAGE_SIZE:-640}}"
+export NETWORK_IMAGE_WIDTH NETWORK_IMAGE_HEIGHT
+configured="${NETWORK_IMAGE_WIDTH}x${NETWORK_IMAGE_HEIGHT}"
+if ! model_size=$("$LIB_DIR/model-size" "$ONNX_HOST" 2>/dev/null); then
+    echo "WARNING: can't read an input size from $ONNX_HOST; not checking that it is $configured" >&2
+elif [[ "$model_size" != "$configured" ]]; then
+    echo "ERROR: $ONNX_HOST takes $model_size, but $ENV_FILE sets $configured;" \
+        "set NETWORK_IMAGE_WIDTH=${model_size%x*} and NETWORK_IMAGE_HEIGHT=${model_size#*x}" >&2; exit 1
 fi
 [[ -s "$ENGINE_HOST" ]] || echo "No engine yet: TensorRT builds it from the ONNX (minutes)."
 
@@ -228,7 +248,7 @@ done
         -e ONNX_PATH="/workspaces/isaac_ros-dev/${ONNX_REL_PATH}" \
         -e ENGINE_LOAD_TIMEOUT_S -e ENGINE_BUILD_TIMEOUT_S \
         -e CONFIDENCE_THRESHOLD -e NMS_THRESHOLD -e DUPLICATE_IOU_THRESHOLD -e NUM_CLASSES \
-        -e YOLO_DECODER -e NUM_KEYPOINTS -e NETWORK_IMAGE_SIZE \
+        -e YOLO_DECODER -e NUM_KEYPOINTS -e NETWORK_IMAGE_WIDTH -e NETWORK_IMAGE_HEIGHT \
         -e CENTER_WEIGHT -e PRIORITY_CLASS_BONUS -e PRIORITY_CLASS_IDS \
         -e LIDAR_SERIAL_DEVICE \
         -e LOCALIZATION_MODE -e ENABLE_SNAPSHOT \
