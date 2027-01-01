@@ -51,13 +51,16 @@ echo "[thornbots] thornbots_pkg from $thornbots_pkg_prefix"
 
 # LOCALHOST announces only to participant ids 0-31 and the stack has more, so prefer the
 # loopback profile; never set both. auto.launch.py picks its own nodes' DDS from remote_dds.
-auto_env=()
+auto_env=() yolo_env=()
 if [[ "$THORNBOTS_REMOTE_DDS" == false ]]; then
     auto_env=(-u FASTRTPS_DEFAULT_PROFILES_FILE ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
     local_profile="$thornbots_pkg_prefix/share/thornbots_pkg/config/fastdds_local.xml"
     if [[ -f "$local_profile" && -r "$local_profile" ]]; then
         unset ROS_AUTOMATIC_DISCOVERY_RANGE
         export FASTRTPS_DEFAULT_PROFILES_FILE="$local_profile"
+        # Room for whole colour frames in shared memory, or detections stall behind them.
+        camera_profile="${local_profile%.xml}_camera.xml"
+        [[ ! -r "$camera_profile" ]] || yolo_env=(FASTRTPS_DEFAULT_PROFILES_FILE="$camera_profile")
     else
         echo "[thornbots] WARNING: no $local_profile; using the LOCALHOST discovery" \
             "range, so nodes past participant id 31 may not find each other" >&2
@@ -83,7 +86,7 @@ setsid env --default-signal=INT "${auto_env[@]}" ros2 launch thornbots_pkg auto.
 auto_pid=$!
 
 # shellcheck disable=SC2086
-setsid env --default-signal=INT ros2 launch realsense_yolov8_nitros_bridge isaac_ros_yolov8_realsense.launch.py \
+setsid env --default-signal=INT "${yolo_env[@]}" ros2 launch realsense_yolov8_nitros_bridge isaac_ros_yolov8_realsense.launch.py \
     "${model_args[@]}" \
     decoder:="${YOLO_DECODER:-yolo26}" \
     num_keypoints:="${NUM_KEYPOINTS:-4}" \

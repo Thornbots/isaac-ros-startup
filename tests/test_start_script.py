@@ -107,8 +107,8 @@ class StartScript(unittest.TestCase):
     def test_duplicate_iou_threshold_reaches_the_yolo_launch(self):
         self.assertIn(' -e DUPLICATE_IOU_THRESHOLD ', between('docker run --rm', 'rc=$?'))
         launch = (SOURCE / 'thornbots-launch.sh').read_text()
-        first = launch.index('setsid env --default-signal=INT ros2 launch realsense_yolov8')
-        block = ('setsid() { printf "%s\\n" "$@"; }\nmodel_args=()\n'
+        first = launch.index('setsid env --default-signal=INT "${yolo_env[@]}" ros2 launch realsense_yolov8')
+        block = ('setsid() { printf "%s\\n" "$@"; }\nmodel_args=() yolo_env=()\n'
                  + launch[first:launch.index('yolo_pid=$!', first)] + '\nwait\n')
         for env, expected in (({}, '0.6'), ({'DUPLICATE_IOU_THRESHOLD': ''}, '0.6'),
                               ({'DUPLICATE_IOU_THRESHOLD': '0'}, '0')):

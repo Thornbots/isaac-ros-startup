@@ -45,6 +45,23 @@ class StartupSwitchTest(unittest.TestCase):
                           ('FASTRTPS_DEFAULT_PROFILES_FILE=/etc/fastdds/profile.xml',)):
                 self.assertEqual(stack_env(prefix, *extra), f'false|{profile}|unset', extra)
 
+    def test_only_the_camera_launch_gets_the_camera_profile(self):
+        probe = (DDS + '\nthornbots_pkg_prefix="$PKG"\n' + LOCAL
+                 + '\nexec printf "%s|%s" "$FASTRTPS_DEFAULT_PROFILES_FILE" "${yolo_env[*]}"')
+        with tempfile.TemporaryDirectory() as prefix:
+            local = Path(prefix, 'share/thornbots_pkg/config/fastdds_local.xml')
+            camera = local.with_name('fastdds_local_camera.xml')
+            local.parent.mkdir(parents=True)
+            local.write_text('<dds/>')
+            self.assertEqual(run(probe, f'PKG={prefix}'), f'{local}|')
+            camera.write_text('<dds/>')
+            self.assertEqual(run(probe, f'PKG={prefix}'),
+                             f'{local}|FASTRTPS_DEFAULT_PROFILES_FILE={camera}')
+            self.assertEqual(run(probe, f'PKG={prefix}', 'THORNBOTS_REMOTE_DDS=true'),
+                             '/etc/fastdds/profile.xml|')
+        self.assertIn('setsid env --default-signal=INT "${yolo_env[@]}" ros2 launch '
+                      'realsense_yolov8_nitros_bridge', SCRIPT)
+
     def test_remote_dds_off_without_the_profile_keeps_the_localhost_range(self):
         with tempfile.TemporaryDirectory() as prefix:
             stale = 'FASTRTPS_DEFAULT_PROFILES_FILE=/etc/fastdds/profile.xml'
