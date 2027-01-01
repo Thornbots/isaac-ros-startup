@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='mmm-wiring-') as tmp:
         '/usr/local/', f'{root}/usr/local/')
     installer.write_text(script)
     (fixture / 'build-helpers.sh').write_text(
-        '#!/bin/bash\ntouch "$1/cuda-probe" "$1/log-stamp" "$1/mmm-poweroff" "$1/match-wifi-off"\n')
+        '#!/bin/bash\ntouch "$1/cuda-probe" "$1/log-stamp" "$1/model-size" "$1/mmm-poweroff" "$1/match-wifi-off"\n')
     for name in ('etc/systemd/system', 'etc/tmpfiles.d', 'usr/local/bin', 'bin', 'workspace'):
         (root / name).mkdir(parents=True, exist_ok=True)
     log = root / 'commands'
