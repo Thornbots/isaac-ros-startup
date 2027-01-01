@@ -17,8 +17,10 @@ journalctl -u thornbots -f
 
 `install.sh` installs the helpers and unit and writes `/etc/thornbots/launch.env`,
 keeping an existing one unless `--reset-config`. Re-run it after pulling changes here.
+It builds the helpers on the robot and **installs apt's `cargo` if there is none, which
+needs the internet once**. If that or the build fails, the installed helpers stay as they were.
 
-Build and test without the service (no CUDA needed):
+Build and test without the service (needs CMake, Python and Rust 1.75 or newer, no CUDA):
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -154,6 +156,9 @@ otherwise (hero) 1. On a shared domain a robot can receive another's TF and team
 
 ## Constraints
 
+- `rust/`: no dependencies and `rust-version` 1.75, Ubuntu 24.04's. Robots rebuild the
+  helpers offline, and two run as root. The libc calls std lacks are declared in
+  `rust/src/sys.rs`, whose flag values differ between x86-64 and arm64.
 - `thornbots-start.sh`, `docker run`: keep flags aligned with aarch64
   isaac-ros-cli `run_dev.py`. Never mount the host's `/dev` over `/dev`: it hides
   the GPU, CUDA fails with error 801 and NITROS segfaults. The lidar is read
@@ -174,4 +179,4 @@ otherwise (hero) 1. On a shared domain a robot can receive another's TF and team
 
 ## Licence
 
-[GPL 3.0](LICENSE) or later. `src/cuda_probe.cpp` is under Apache 2.0, because it loads NVIDIA's closed library.
+[GPL 3.0](LICENSE) or later. `rust/src/bin/cuda-probe.rs` is under Apache 2.0, because it loads NVIDIA's closed library.

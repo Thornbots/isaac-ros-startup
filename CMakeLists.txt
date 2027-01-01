@@ -1,14 +1,13 @@
-cmake_minimum_required(VERSION 3.16)
-project(thornbots_startup LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-add_compile_options(-Wall -Wextra -Wpedantic)
-add_executable(log-stamp src/log_stamp.cpp)
-add_executable(model-size src/model_size.cpp)
-add_executable(match-wifi-off src/match_wifi_off.cpp)
-add_executable(mmm-poweroff src/mmm_poweroff.cpp)
-add_executable(cuda-probe src/cuda_probe.cpp)
-target_link_libraries(cuda-probe PRIVATE ${CMAKE_DL_LIBS})
+cmake_minimum_required(VERSION 3.18)
+project(thornbots_startup LANGUAGES NONE)
+find_program(CARGO cargo REQUIRED)
+set(crate ${CMAKE_CURRENT_SOURCE_DIR}/rust)
+set(target ${CMAKE_BINARY_DIR}/cargo)
+set(cargo_arguments --locked --offline --release
+  --manifest-path ${crate}/Cargo.toml --target-dir ${target})
+add_custom_target(helpers ALL
+  COMMAND ${CARGO} build ${cargo_arguments} --bins
+  WORKING_DIRECTORY ${crate} USES_TERMINAL VERBATIM)
 include(CTest)
 if(BUILD_TESTING)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -35,30 +34,33 @@ if(BUILD_TESTING)
   set_tests_properties(camera_power_cycle PROPERTIES TIMEOUT 30)
   add_test(NAME start_script COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_start_script.py ${CMAKE_CURRENT_SOURCE_DIR}
-    $<TARGET_FILE:model-size>)
+    ${target}/release/model-size)
   set_tests_properties(start_script PROPERTIES TIMEOUT 60)
   add_test(NAME engine_plan COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_engine_plan.py ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(engine_plan PROPERTIES TIMEOUT 120)
-  add_executable(test_match_wifi_off tests/test_match_wifi_off.cpp src/match_wifi_off.cpp)
-  target_compile_definitions(test_match_wifi_off PRIVATE THORNBOTS_WIFI_NO_MAIN)
-  add_test(NAME match_wifi_off COMMAND test_match_wifi_off)
-  set_tests_properties(match_wifi_off PROPERTIES TIMEOUT 10)
-  add_executable(test_mmm_poweroff tests/test_mmm_poweroff.cpp src/mmm_poweroff.cpp)
-  target_compile_definitions(test_mmm_poweroff PRIVATE THORNBOTS_MMM_NO_MAIN)
-  add_test(NAME mmm_poweroff COMMAND test_mmm_poweroff)
-  set_tests_properties(mmm_poweroff PROPERTIES TIMEOUT 10)
-  add_executable(test_log_stamp tests/test_log_stamp.cpp)
-  add_test(NAME log_stamp COMMAND test_log_stamp $<TARGET_FILE:log-stamp>)
-  set_tests_properties(log_stamp PROPERTIES TIMEOUT 10)
-  add_library(fake_cudart SHARED tests/fake_cudart.cpp)
-  set_target_properties(fake_cudart PROPERTIES OUTPUT_NAME cudart)
+  # Also builds the fake CUDA runtime, an example.
+  add_custom_target(helper_tests ALL
+    COMMAND ${CARGO} test ${cargo_arguments} --no-run
+    WORKING_DIRECTORY ${crate} USES_TERMINAL VERBATIM)
+  add_dependencies(helper_tests helpers)
+  add_test(NAME rust_units COMMAND ${CARGO} test ${cargo_arguments} --lib --bins
+    WORKING_DIRECTORY ${crate})
+  foreach(name IN ITEMS match_wifi_off mmm_poweroff log_stamp)
+    add_test(NAME ${name} COMMAND ${CARGO} test ${cargo_arguments} --test ${name}
+      WORKING_DIRECTORY ${crate})
+  endforeach()
+  # cargo's lock makes parallel runs wait for each other.
+  set_tests_properties(rust_units match_wifi_off mmm_poweroff log_stamp PROPERTIES TIMEOUT 60)
   foreach(stage IN ITEMS 0 1 2 3 4)
     add_test(NAME cuda_probe_${stage}
       COMMAND ${CMAKE_COMMAND}
-        "-DPROBE=$<TARGET_FILE:cuda-probe>"
-        "-DLIBRARY_DIR=$<TARGET_FILE_DIR:fake_cudart>"
+        "-DPROBE=${target}/release/cuda-probe"
+        "-DLIBRARY_DIR=${target}/release/examples"
         "-DSTAGE=${stage}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cuda_probe.cmake)
   endforeach()
+  add_test(NAME install_helpers COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_install_helpers.py ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(install_helpers PROPERTIES TIMEOUT 30)
 endif()
