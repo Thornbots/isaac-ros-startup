@@ -4,6 +4,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_options(-Wall -Wextra -Wpedantic)
 add_executable(log-stamp src/log_stamp.cpp)
+add_executable(model-size src/model_size.cpp)
 add_executable(match-wifi-off src/match_wifi_off.cpp)
 add_executable(mmm-poweroff src/mmm_poweroff.cpp)
 add_executable(cuda-probe src/cuda_probe.cpp)
@@ -33,7 +34,8 @@ if(BUILD_TESTING)
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_camera_power_cycle.py ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(camera_power_cycle PROPERTIES TIMEOUT 30)
   add_test(NAME start_script COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_start_script.py ${CMAKE_CURRENT_SOURCE_DIR})
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_start_script.py ${CMAKE_CURRENT_SOURCE_DIR}
+    $<TARGET_FILE:model-size>)
   set_tests_properties(start_script PROPERTIES TIMEOUT 60)
   add_test(NAME engine_plan COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_engine_plan.py ${CMAKE_CURRENT_SOURCE_DIR})

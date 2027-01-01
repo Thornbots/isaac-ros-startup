@@ -127,6 +127,13 @@ keeping the newest `LOG_KEEP_RUNS`.
 `ros2 bag reindex <dir>/bag -s mcap` rebuilds it (Foxglove opens the `.mcap`
 without it). The stack keeps running if the recorder or Foxglove dies.
 
+**Model size.** `NETWORK_IMAGE_WIDTH` and `NETWORK_IMAGE_HEIGHT` must be the ONNX's input size.
+The service reads it from the file and refuses to start on a mismatch, before any engine build.
+Changing models is four `launch.env` lines: the plan, the ONNX, the width and the height.
+
+**Clocks.** `LOCK_CLOCKS=true` runs `jetson_clocks` at each start; the governors otherwise add about
+4 ms a frame at 960x544. It lasts until reboot and leaves the power mode alone; the log names that mode.
+
 **Engine plan.** `engine-plan.sh` records a plan's hash in `<plan>.sha256` once
 it loads; an empty or mismatched plan moves to `<plan>.rejected` and is rebuilt
 from the ONNX (without it, the service keeps restarting). **After copying in a
@@ -164,3 +171,7 @@ otherwise (hero) 1. On a shared domain a robot can receive another's TF and team
 - Tests slice the scripts at comments such as `# ── Image:` and
   `# One MCAP bag per run`; search `tests/` and `isaac_ros_common/tests/` first.
 - Don't disable `nv-tee-supplicant` on the host: GPU firmware loading needs it.
+
+## Licence
+
+[GPL 3.0](LICENSE) or later. `src/cuda_probe.cpp` is under Apache 2.0, because it loads NVIDIA's closed library.

@@ -51,13 +51,16 @@ echo "[thornbots] thornbots_pkg from $thornbots_pkg_prefix"
 
 # LOCALHOST announces only to participant ids 0-31 and the stack has more, so prefer the
 # loopback profile; never set both. auto.launch.py picks its own nodes' DDS from remote_dds.
-auto_env=()
+auto_env=() yolo_env=()
 if [[ "$THORNBOTS_REMOTE_DDS" == false ]]; then
     auto_env=(-u FASTRTPS_DEFAULT_PROFILES_FILE ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
     local_profile="$thornbots_pkg_prefix/share/thornbots_pkg/config/fastdds_local.xml"
     if [[ -f "$local_profile" && -r "$local_profile" ]]; then
         unset ROS_AUTOMATIC_DISCOVERY_RANGE
         export FASTRTPS_DEFAULT_PROFILES_FILE="$local_profile"
+        # Room for whole colour frames in shared memory, or detections stall behind them.
+        camera_profile="${local_profile%.xml}_camera.xml"
+        [[ ! -r "$camera_profile" ]] || yolo_env=(FASTRTPS_DEFAULT_PROFILES_FILE="$camera_profile")
     else
         echo "[thornbots] WARNING: no $local_profile; using the LOCALHOST discovery" \
             "range, so nodes past participant id 31 may not find each other" >&2
@@ -69,10 +72,6 @@ source /opt/thornbots-startup/engine-plan.sh
 engine_select || exit 1
 model_args=(engine_file_path:="$ENGINE_FILE")
 [[ "$ENGINE_STATE" != build ]] || model_args+=(model_file_path:="$ONNX_PATH")
-panel=$(sed -nE 's/^ *plate\.light_bar_(spacing|length)_m: *([0-9.]+).*/\1=\2/p' \
-    "$(ros2 pkg prefix roi_depth_query)/share/roi_depth_query/config/armor_geometry.yaml" 2>/dev/null | paste -sd' ' -)
-echo "[thornbots] vision: model=$ENGINE_FILE confidence=${CONFIDENCE_THRESHOLD:-0.35}" \
-    "panel_m: ${panel:-unknown}${YOLO_LAUNCH_ARGS:+ (YOLO_LAUNCH_ARGS may override: $YOLO_LAUNCH_ARGS)}"
 
 # Background jobs here start with SIGINT ignored, so env restores it or stop() never lands.
 # setsid gives each job a process group, so stop() reaches ros2 run's child too.
@@ -87,14 +86,14 @@ setsid env --default-signal=INT "${auto_env[@]}" ros2 launch thornbots_pkg auto.
 auto_pid=$!
 
 # shellcheck disable=SC2086
-setsid env --default-signal=INT ros2 launch realsense_yolov8_nitros_bridge isaac_ros_yolov8_realsense.launch.py \
+setsid env --default-signal=INT "${yolo_env[@]}" ros2 launch realsense_yolov8_nitros_bridge isaac_ros_yolov8_realsense.launch.py \
     "${model_args[@]}" \
     decoder:="${YOLO_DECODER:-yolo26}" \
     num_keypoints:="${NUM_KEYPOINTS:-4}" \
-    network_image_width:="${NETWORK_IMAGE_SIZE:-640}" \
-    network_image_height:="${NETWORK_IMAGE_SIZE:-640}" \
+    network_image_width:="${NETWORK_IMAGE_WIDTH:-640}" \
+    network_image_height:="${NETWORK_IMAGE_HEIGHT:-640}" \
     num_classes:="${NUM_CLASSES:-8}" \
-    confidence_threshold:="${CONFIDENCE_THRESHOLD:-0.35}" \
+    confidence_threshold:="${CONFIDENCE_THRESHOLD:-0.25}" \
     nms_threshold:="${NMS_THRESHOLD:-0.45}" \
     duplicate_iou_threshold:="${DUPLICATE_IOU_THRESHOLD:-0.6}" \
     enable_serial_bridge:=False \
