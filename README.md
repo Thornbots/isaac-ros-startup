@@ -164,3 +164,7 @@ otherwise (hero) 1. On a shared domain a robot can receive another's TF and team
 - Tests slice the scripts at comments such as `# ── Image:` and
   `# One MCAP bag per run`; search `tests/` and `isaac_ros_common/tests/` first.
 - Don't disable `nv-tee-supplicant` on the host: GPU firmware loading needs it.
+
+## Licence
+
+[Apache 2.0](LICENSE)
