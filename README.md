@@ -167,4 +167,4 @@ otherwise (hero) 1. On a shared domain a robot can receive another's TF and team
 
 ## Licence
 
-[Apache 2.0](LICENSE)
+[GPL 3.0](LICENSE) or later. `src/cuda_probe.cpp` is under Apache 2.0, because it loads NVIDIA's closed library.
