@@ -25,12 +25,34 @@ OWNER=$(stat -c %U "$WS")
 HOME_DIR=$(getent passwd "$OWNER" | cut -d: -f6)
 echo "workspace $WS, owner $OWNER ($(stat -c %u:%g "$WS"))"
 
-install -d /etc/thornbots /usr/local/lib/thornbots
+# The download and the build come first, so a failure changes nothing that is installed.
+if ! command -v cargo >/dev/null; then
+    echo "installing the Rust toolchain (apt package cargo)"
+    apt_install() {
+        DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends cargo
+    }
+    apt_install || { apt-get update || true; apt_install; } || {
+        echo "cannot install cargo, which builds the host helpers: connect the robot to the internet and re-run." \
+             "The installed helpers are unchanged." >&2
+        exit 1
+    }
+fi
+LIB=/usr/local/lib/thornbots
 HELPERS=$(mktemp -d)
-trap 'rm -rf "$HELPERS"' EXIT
-bash "$SRC/build-helpers.sh" "$HELPERS"
-install -m 755 "$SRC/eduroam.sh" "$SRC/camera-power-cycle.sh" "$SRC/thornbots-launch.sh" "$SRC/engine-plan.sh" "$SRC/workspace-setup.sh" "$HELPERS/cuda-probe" "$HELPERS/log-stamp" "$HELPERS/model-size" "$HELPERS/mmm-poweroff" "$HELPERS/match-wifi-off" /usr/local/lib/thornbots/
-install -m 644 "$SRC/mcap-storage.yaml" /usr/local/lib/thornbots/
+STAGE=""
+trap 'rm -rf "$HELPERS" ${STAGE:+"$STAGE"}' EXIT
+bash "$SRC/build-helpers.sh" "$HELPERS" || {
+    echo "the host helpers did not build; the installed ones are unchanged" >&2
+    exit 1
+}
+
+install -d /etc/thornbots "$LIB"
+# Staged on the same filesystem and synced, so each rename is whole even if the battery is pulled.
+STAGE=$(mktemp -d "$LIB/.install.XXXXXX")
+install -m 755 "$SRC/eduroam.sh" "$SRC/camera-power-cycle.sh" "$SRC/thornbots-launch.sh" "$SRC/engine-plan.sh" "$SRC/workspace-setup.sh" "$HELPERS/cuda-probe" "$HELPERS/log-stamp" "$HELPERS/model-size" "$HELPERS/mmm-poweroff" "$HELPERS/match-wifi-off" "$STAGE/"
+install -m 644 "$SRC/mcap-storage.yaml" "$STAGE/"
+sync "$STAGE"/*
+mv -f "$STAGE"/* "$LIB/"
 install -m 755 "$SRC/thornbots-start.sh" /usr/local/bin/thornbots-start.sh
 install -m 644 "$SRC/thornbots.service" /etc/systemd/system/thornbots.service
 # Applies RemoveIPC=no.

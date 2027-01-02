@@ -1,0 +1,18 @@
+[package]
+name = "thornbots_host"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.75"
+# Apache-2.0: src/bin/cuda-probe.rs, which uses nothing of the library.
+license = "GPL-3.0-or-later AND Apache-2.0"
+publish = false
+
+# No dependencies: robots build this offline, and two of the helpers run as root.
+[dependencies]
+
+[[example]]
+name = "cudart"
+crate-type = ["cdylib"]
+
+[profile.release]
+strip = true
