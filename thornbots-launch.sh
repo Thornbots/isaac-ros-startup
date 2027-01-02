@@ -75,7 +75,7 @@ model_args=(engine_file_path:="$ENGINE_FILE")
 panel=$(sed -nE 's/^ *plate\.light_bar_(spacing|length)_m: *([0-9.]+).*/\1=\2/p' \
     "$(ros2 pkg prefix roi_depth_query)/share/roi_depth_query/config/armor_geometry.yaml" 2>/dev/null | paste -sd' ' -)
 echo "[thornbots] vision: model=$ENGINE_FILE" \
-    "input=${NETWORK_IMAGE_WIDTH:-640}x${NETWORK_IMAGE_HEIGHT:-640} confidence=${CONFIDENCE_THRESHOLD:-0.25}" \
+    "input=${NETWORK_IMAGE_WIDTH:-640}x${NETWORK_IMAGE_HEIGHT:-640} confidence=${CONFIDENCE_THRESHOLD:-0.35}" \
     "panel_m: ${panel:-unknown}${YOLO_LAUNCH_ARGS:+ (YOLO_LAUNCH_ARGS may override: $YOLO_LAUNCH_ARGS)}"
 
 # Background jobs here start with SIGINT ignored, so env restores it or stop() never lands.
@@ -98,7 +98,7 @@ setsid env --default-signal=INT "${yolo_env[@]}" ros2 launch realsense_yolov8_ni
     network_image_width:="${NETWORK_IMAGE_WIDTH:-640}" \
     network_image_height:="${NETWORK_IMAGE_HEIGHT:-640}" \
     num_classes:="${NUM_CLASSES:-8}" \
-    confidence_threshold:="${CONFIDENCE_THRESHOLD:-0.25}" \
+    confidence_threshold:="${CONFIDENCE_THRESHOLD:-0.35}" \
     nms_threshold:="${NMS_THRESHOLD:-0.45}" \
     duplicate_iou_threshold:="${DUPLICATE_IOU_THRESHOLD:-0.6}" \
     enable_serial_bridge:=False \
