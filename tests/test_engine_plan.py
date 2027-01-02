@@ -13,7 +13,7 @@ PLAN = b'finished plan' * 100
 
 # The fake YOLO launch behaves like TensorRTNode under launch_ros.
 ROS2 = r'''#!/bin/bash
-[[ "$1 $2" == "pkg prefix" ]] && { echo /fake; exit; }
+[[ "$1 $2" == "pkg prefix" ]] && { echo "${PREFIX:-/fake}"; exit; }
 [[ "$1" == launch ]] || exec sleep 60
 if [[ "$2" == thornbots_pkg ]]; then exec sleep 60; fi
 for a in "$@"; do
@@ -101,6 +101,21 @@ class EnginePlan(unittest.TestCase):
         self.assertEqual(self.start(lambda: len(self.launches()) == 2), 0, self.output)
         self.assertEqual(self.launches(), [f'plan={self.building} onnx={self.onnx}',
                                            f'plan={self.plan} onnx='])
+
+    def test_log_pairs_the_model_with_its_settings_and_panel_size(self):
+        config = self.root / 'share/roi_depth_query/config'
+        config.mkdir(parents=True)
+        (config / 'armor_geometry.yaml').write_text(
+            '/**:\n  ros__parameters:\n    plate.light_bar_spacing_m: 0.131  # width\n'
+            '    plate.light_bar_length_m: 0.055\n')
+        self.plan.write_bytes(PLAN)
+        self.start(self.marker.exists, PREFIX=str(self.root), CONFIDENCE_THRESHOLD='0.3',
+                   NETWORK_IMAGE_WIDTH='960', NETWORK_IMAGE_HEIGHT='544')
+        self.assertIn(f'[thornbots] vision: model={self.plan} input=960x544 confidence=0.3 '
+                      'panel_m: spacing=0.131 length=0.055\n', self.output)
+        self.start(lambda: len(self.launches()) == 2, YOLO_LAUNCH_ARGS='confidence_threshold:=0.2')
+        self.assertIn('confidence=0.35 panel_m: unknown (YOLO_LAUNCH_ARGS may override: '
+                      'confidence_threshold:=0.2)', self.output)
 
     def test_interrupted_build_is_never_reused(self):
         self.start(lambda: self.building.exists() and self.building.stat().st_size, POWER_CUT='1')
